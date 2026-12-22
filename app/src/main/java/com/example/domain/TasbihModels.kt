@@ -1,0 +1,482 @@
+package com.example.domain
+
+import com.example.data.local.CustomDhikrEntity
+import com.example.data.local.DailyLogEntity
+import com.example.data.local.DhikrConfigEntity
+import com.example.data.local.ExternalDhikrLogEntity
+import com.example.data.local.WirdSessionEntity
+import com.example.data.local.effectiveAddedCountBig
+import java.math.BigInteger
+import kotlin.math.sqrt
+
+enum class PlaybackSpeed(
+    val multiplier: Int,
+    val intervalMs: Long,
+    val label: String
+) {
+    SPEED_1X(multiplier = 1, intervalMs = 1000L, label = "1x"),
+    SPEED_2X(multiplier = 2, intervalMs = 500L, label = "2x"),
+    SPEED_3X(multiplier = 3, intervalMs = 333L, label = "3x");
+
+    fun next(): PlaybackSpeed = when (this) {
+        SPEED_1X -> SPEED_2X
+        SPEED_2X -> SPEED_3X
+        SPEED_3X -> SPEED_1X
+    }
+
+    companion object {
+        fun fromMultiplier(multiplier: Int): PlaybackSpeed =
+            entries.firstOrNull { it.multiplier == multiplier } ?: SPEED_1X
+    }
+}
+
+enum class HeartStage {
+    STAGE_0,
+    STAGE_25,
+    STAGE_50,
+    STAGE_75,
+    STAGE_100;
+
+    companion object {
+        fun fromProgress(progress: Float): HeartStage = when {
+            progress >= 1.0f -> STAGE_100
+            progress >= 0.75f -> STAGE_75
+            progress >= 0.50f -> STAGE_50
+            progress >= 0.25f -> STAGE_25
+            else -> STAGE_0
+        }
+    }
+}
+
+enum class StatsPeriod {
+    DAILY,
+    WEEKLY,
+    MONTHLY
+}
+
+object HeartAppearanceDefaults {
+    const val MIN_SCALE = 0.70f
+    const val MAX_SCALE = 1.80f
+    const val DEFAULT_SCALE = 1.60f
+    const val BASE_HEART_FRACTION = 0.62f
+}
+
+enum class TasbihSoundOption(
+    val id: String
+) {
+    WATER_DROP_DEFAULT(id = "water_drop_default"),
+    WATER_DRIP_SINGLE(id = "water_drip_single"),
+    WATER_DRIPS_SOFT(id = "water_drips_soft"),
+    MATCH_SIZZLE(id = "match_sizzle"),
+    EMBER_EXTINGUISH(id = "ember_extinguish"),
+    STEAM_EXTINGUISH(id = "steam_extinguish"),
+    SOFT_CLICK(id = "soft_click");
+
+    companion object {
+        fun fromId(id: String?): TasbihSoundOption =
+            entries.firstOrNull { it.id == id } ?: WATER_DROP_DEFAULT
+    }
+}
+
+enum class HeartPosition(
+    val id: String,
+    /** Desired vertical shift inside the hero box as a fraction of hero height. */
+    val verticalOffsetFraction: Float
+) {
+    TOP(id = "top", verticalOffsetFraction = -0.075f),
+    CENTER(id = "center", verticalOffsetFraction = 0f),
+    BOTTOM(id = "bottom", verticalOffsetFraction = 0.075f);
+
+    companion object {
+        fun fromId(id: String?): HeartPosition =
+            entries.firstOrNull { it.id == id } ?: CENTER
+    }
+}
+
+/**
+ * Persistent anatomical impact site revealed on the heart when a pearl bead lands.
+ * Coordinates [xNorm], [yNorm] and [radiusNorm] are normalized in [0f, 1f] relative
+ * to the anatomical heart image bounds so spots stay strictly aligned at any screen size.
+ */
+data class HeartImpactSpot(
+    val id: Long,
+    val xNorm: Float,
+    val yNorm: Float,
+    val radiusNorm: Float,
+    val seed: Int,
+    val sourceBeadIndex: Int = 0
+) {
+    fun serialize(): String =
+        "$id,${format4(xNorm)},${format4(yNorm)},${format4(radiusNorm)},$seed,$sourceBeadIndex"
+
+    private fun format4(v: Float): String = ((v * 10000f).toInt() / 10000f).toString()
+
+    companion object {
+        fun serializeList(spots: List<HeartImpactSpot>): String =
+            spots.joinToString(";") { it.serialize() }
+
+        fun parseList(raw: String?): List<HeartImpactSpot> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return raw.split(";").mapNotNull { entry ->
+                val parts = entry.split(",")
+                if (parts.size < 5) return@mapNotNull null
+                val id = parts[0].toLongOrNull() ?: return@mapNotNull null
+                val x = parts[1].toFloatOrNull() ?: return@mapNotNull null
+                val y = parts[2].toFloatOrNull() ?: return@mapNotNull null
+                val r = parts[3].toFloatOrNull() ?: return@mapNotNull null
+                val seed = parts[4].toIntOrNull() ?: return@mapNotNull null
+                val beadIdx = parts.getOrNull(5)?.toIntOrNull() ?: 0
+                HeartImpactSpot(
+                    id = id,
+                    xNorm = x.coerceIn(0.24f, 0.74f),
+                    yNorm = y.coerceIn(0.12f, 0.87f),
+                    radiusNorm = r.coerceIn(0.018f, 0.22f),
+                    seed = seed,
+                    sourceBeadIndex = beadIdx
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Generates well-distributed anatomical heart impact coordinates strictly inside the
+ * visible `img_heart_pure.png` alpha silhouette, using farthest-point interior sampling
+ * and target-calibrated radii so:
+ *  - 0%  -> 100% dark heart
+ *  - 10% -> ~8–12% red, mostly black
+ *  - 25% -> ~20–27% red, scattered limited patches
+ *  - 50% -> ~45–52% red, balanced red & black
+ *  - 75% -> ~66–75% red, mostly red with clear dark zones
+ *  - 90% -> ~77–86% red, distinct dark pockets remaining
+ *  - 99% -> small dark traces still visible
+ *  - 100% -> complete pure anatomical red heart
+ */
+object HeartSpotDistributor {
+    private const val BASE_SCALE_AT_100 = 0.041f
+    private const val MIN_Y = 0.13f
+    private const val MAX_Y = 0.86f
+
+    // Horizontal [minX, maxX] silhouette bounds sampled from the medical photorealistic img_heart_pure.png alpha channel.
+    private val ROW_BOUNDS: Array<Pair<Float, Float>> = arrayOf(
+        0.37f to 0.59f, // y ≈ 0.13 (upper vessels)
+        0.37f to 0.57f, // y ≈ 0.18
+        0.35f to 0.60f, // y ≈ 0.23
+        0.35f to 0.62f, // y ≈ 0.29
+        0.35f to 0.67f, // y ≈ 0.34
+        0.32f to 0.71f, // y ≈ 0.39
+        0.29f to 0.73f, // y ≈ 0.44
+        0.27f to 0.73f, // y ≈ 0.49
+        0.27f to 0.70f, // y ≈ 0.55
+        0.27f to 0.70f, // y ≈ 0.60
+        0.29f to 0.71f, // y ≈ 0.65
+        0.32f to 0.71f, // y ≈ 0.70
+        0.33f to 0.71f, // y ≈ 0.76
+        0.37f to 0.70f, // y ≈ 0.81
+        0.43f to 0.67f  // y ≈ 0.86 (lower apex)
+    )
+
+    private val interiorCandidates: List<Pair<Float, Float>> by lazy {
+        val pts = ArrayList<Pair<Float, Float>>(240)
+        for (iy in 0 until 20) {
+            val y = 0.13f + iy * (0.72f / 19f)
+            for (ix in 0 until 16) {
+                val x = 0.24f + ix * (0.50f / 15f)
+                if (isInsideHeartSilhouette(x, y)) {
+                    pts.add(x to y)
+                }
+            }
+        }
+        pts
+    }
+
+    fun isInsideHeartSilhouette(xNorm: Float, yNorm: Float): Boolean {
+        if (yNorm < 0.12f || yNorm > 0.87f) return false
+        val t = ((yNorm - MIN_Y) / (MAX_Y - MIN_Y)).coerceIn(0f, 1f)
+        val idx = (t * (ROW_BOUNDS.lastIndex)).toInt().coerceIn(0, ROW_BOUNDS.lastIndex)
+        val (minX, maxX) = ROW_BOUNDS[idx]
+        return xNorm in (minX - 0.005f)..(maxX + 0.005f)
+    }
+
+    /**
+     * Calibrated radius for a single healing patch at [tapIndex] of [targetCount].
+     * Scales strictly with `sqrt(100 / effectiveTarget)` so larger goals use finer patches
+     * and never saturate the heart red early.
+     */
+    fun calibratedRadiusForTap(tapIndex: Int, targetCount: Int): Float {
+        val safeTarget = targetCount.coerceAtLeast(1)
+        val effectiveTarget = safeTarget.coerceAtMost(240)
+        val baseRadius = (BASE_SCALE_AT_100 * sqrt(100f / effectiveTarget.toFloat()))
+            .coerceIn(0.024f, 0.145f)
+        val progress = (tapIndex.toFloat() / safeTarget.toFloat()).coerceIn(0f, 1f)
+        return (baseRadius * (0.86f + 0.18f * progress)).coerceIn(0.020f, 0.165f)
+    }
+
+    /**
+     * Maximum safe radius allowed for any persisted spot so legacy oversized spots
+     * from earlier app builds are automatically shrunk back to balanced progression.
+     */
+    fun maxSafeRadiusForTarget(targetCount: Int): Float {
+        val safeTarget = targetCount.coerceAtLeast(1)
+        return calibratedRadiusForTap(safeTarget, safeTarget) * 1.05f
+    }
+
+    fun recalibrateSpotsForTarget(
+        spots: List<HeartImpactSpot>,
+        targetCount: Int
+    ): List<HeartImpactSpot> {
+        val maxAllowed = maxSafeRadiusForTarget(targetCount)
+        return spots.mapIndexed { idx, spot ->
+            val clampedX = spot.xNorm.coerceIn(0.24f, 0.74f)
+            val clampedY = spot.yNorm.coerceIn(0.12f, 0.87f)
+            val safeRadius = if (spot.radiusNorm > maxAllowed || !isInsideHeartSilhouette(clampedX, clampedY)) {
+                calibratedRadiusForTap(idx + 1, targetCount)
+            } else {
+                spot.radiusNorm
+            }
+            if (isInsideHeartSilhouette(clampedX, clampedY)) {
+                spot.copy(xNorm = clampedX, yNorm = clampedY, radiusNorm = safeRadius)
+            } else {
+                // Replace any legacy out-of-silhouette spot with a valid interior coordinate.
+                val fallback = interiorCandidates.getOrNull((idx * 37) % interiorCandidates.size)
+                    ?: (0.48f to 0.48f)
+                spot.copy(xNorm = fallback.first, yNorm = fallback.second, radiusNorm = safeRadius)
+            }
+        }
+    }
+
+    fun nextSpot(
+        id: Long,
+        tapIndex: Int,
+        targetCount: Int,
+        existingSpots: List<HeartImpactSpot>
+    ): HeartImpactSpot {
+        val safeTarget = targetCount.coerceAtLeast(1)
+        val beadIndex = (tapIndex % 13).coerceIn(0, 12)
+        val radiusNorm = calibratedRadiusForTap(tapIndex, safeTarget)
+        val candidates = interiorCandidates
+
+        // Track already-used coordinates within rounding precision to prevent stacking on the same pixel.
+        val occupiedKeys = existingSpots.mapTo(HashSet(existingSpots.size * 2)) {
+            ((it.xNorm * 1000f).toInt() shl 16) or (it.yNorm * 1000f).toInt()
+        }
+
+        var bestCandidate: Pair<Float, Float>? = null
+        var bestScore = -1f
+
+        val allowReuse = existingSpots.size >= candidates.size
+        for (idx in candidates.indices) {
+            val (cx, cy) = candidates[idx]
+            val key = ((cx * 1000f).toInt() shl 16) or (cy * 1000f).toInt()
+            if (!allowReuse && key in occupiedKeys) continue
+
+            val score = if (existingSpots.isEmpty()) {
+                val dx = cx - 0.48f
+                val dy = cy - 0.48f
+                1.0f - sqrt(dx * dx + dy * dy)
+            } else {
+                var minDist = Float.MAX_VALUE
+                for (s in existingSpots) {
+                    val dx = cx - s.xNorm
+                    val dy = cy - s.yNorm
+                    val d = sqrt(dx * dx + dy * dy)
+                    if (d < minDist) minDist = d
+                }
+                val tieBreaker = (((tapIndex * 73 + idx * 41) % 100) / 100f) * 0.008f
+                minDist + tieBreaker
+            }
+
+            if (score > bestScore) {
+                bestScore = score
+                bestCandidate = cx to cy
+            }
+        }
+
+        val (x, y) = bestCandidate ?: (0.48f to 0.48f)
+        return HeartImpactSpot(
+            id = id,
+            xNorm = x,
+            yNorm = y,
+            radiusNorm = radiusNorm,
+            seed = (tapIndex * 31 + 17) and 0xFFFF,
+            sourceBeadIndex = beadIndex
+        )
+    }
+
+    /**
+     * Generates a fallback spot list consistent with a saved count if no serialized spots existed.
+     */
+    fun rebuildForCount(count: Int, targetCount: Int): List<HeartImpactSpot> {
+        val capped = count.coerceIn(0, 240)
+        val result = ArrayList<HeartImpactSpot>(capped)
+        for (i in 1..capped) {
+            result.add(nextSpot(id = i.toLong(), tapIndex = i, targetCount = targetCount, existingSpots = result))
+        }
+        return result
+    }
+
+    /**
+     * Overflow-safe arbitrary-precision wrapper ensuring huge goals (e.g. 10^12 or larger)
+     * never hang or allocate more than 240 visual spots.
+     */
+    fun rebuildForCountBig(count: BigInteger, targetCount: BigInteger): List<HeartImpactSpot> {
+        val cappedCount = TasbihNumberUtils.toSafeIntClamped(count.coerceAtMost(TasbihNumberUtils.BIG_240), 0)
+        val safeTargetInt = TasbihNumberUtils.toSafeIntClamped(targetCount.coerceAtMost(TasbihNumberUtils.BIG_240), 1)
+        return rebuildForCount(cappedCount, safeTargetInt)
+    }
+
+    fun recalibrateSpotsForTargetBig(
+        spots: List<HeartImpactSpot>,
+        targetCount: BigInteger
+    ): List<HeartImpactSpot> {
+        val safeTargetInt = TasbihNumberUtils.toSafeIntClamped(targetCount.coerceAtMost(TasbihNumberUtils.BIG_240), 1)
+        return recalibrateSpotsForTarget(spots, safeTargetInt)
+    }
+
+    fun nextSpotBig(
+        id: Long,
+        tapIndex: Int,
+        targetCount: BigInteger,
+        existingSpots: List<HeartImpactSpot>
+    ): HeartImpactSpot {
+        val safeTargetInt = TasbihNumberUtils.toSafeIntClamped(targetCount.coerceAtMost(TasbihNumberUtils.BIG_240), 1)
+        return nextSpot(id = id, tapIndex = tapIndex, targetCount = safeTargetInt, existingSpots = existingSpots)
+    }
+}
+
+/**
+ * In-flight falling pearl bead animation event. Zero sound is ever triggered by this drop.
+ */
+data class ActiveBeadDrop(
+    val id: Long,
+    val sourceBeadIndex: Int,
+    val targetSpot: HeartImpactSpot,
+    val startedAtNanos: Long
+)
+
+data class PeriodStatBar(
+    val label: String,
+    val count: Long
+)
+
+data class TasbihStatistics(
+    val totalTasbihs: Long = 0L,
+    val totalIstighfar: Long = 0L,
+    val totalSalawat: Long = 0L,
+    val todayCount: Long = 0L,
+    val weekCount: Long = 0L,
+    val monthCount: Long = 0L,
+    val completedWirdsCount: Int = 0,
+    val dailyBars: List<PeriodStatBar> = emptyList(),
+    val weeklyBars: List<PeriodStatBar> = emptyList(),
+    val monthlyBars: List<PeriodStatBar> = emptyList()
+)
+
+sealed interface ActiveSheet {
+    data object DhikrPicker : ActiveSheet
+    data object TargetPicker : ActiveSheet
+    data object Settings : ActiveSheet
+    data object History : ActiveSheet
+    data object ResetConfirm : ActiveSheet
+    data object ClearHistoryConfirm : ActiveSheet
+    data object ExternalDhikrAdd : ActiveSheet
+    data object ExternalDhikrHistory : ActiveSheet
+    data class EditDhikr(val item: DhikrConfigEntity) : ActiveSheet
+    data class DeleteDhikrConfirm(val item: DhikrConfigEntity) : ActiveSheet
+}
+
+data class ExternalAdditionEvent(
+    val id: Long,
+    val fromCount: BigInteger,
+    val toCount: BigInteger,
+    val addedAmount: BigInteger
+)
+
+object TasbihPresets {
+    const val DEFAULT_DHIKR = "أستغفر الله"
+    const val DEFAULT_TARGET = 100
+
+    val targetOptions: List<Int> = listOf(33, 100, 500, 1000)
+
+    val builtInSeedAdhkar: List<Pair<String, Int>> = listOf(
+        "أستغفر الله" to 100,
+        "سبحان الله" to 33,
+        "الحمد لله" to 33,
+        "الله أكبر" to 33,
+        "لا إله إلا الله" to 100,
+        "سبحان الله وبحمده" to 100,
+        "سبحان الله العظيم" to 100,
+        "لا حول ولا قوة إلا بالله" to 100,
+        "اللهم صل وسلم على نبينا محمد" to 100
+    )
+}
+
+enum class CompletionPhase {
+    NORMAL,
+    CELEBRATION,
+    COMPLETION_DIALOG
+}
+
+data class TasbihUiState(
+    val currentCount: BigInteger = BigInteger.ZERO,
+    val targetCount: BigInteger = BigInteger.valueOf(TasbihPresets.DEFAULT_TARGET.toLong()),
+    val selectedDhikr: String = TasbihPresets.DEFAULT_DHIKR,
+    val selectedDhikrId: Long? = null,
+    val isAutoPlaying: Boolean = false,
+    val playbackSpeed: PlaybackSpeed = PlaybackSpeed.SPEED_1X,
+    val continueAfterTarget: Boolean = false,
+    val isVibrationEnabled: Boolean = true,
+    val isSoundEnabled: Boolean = false,
+    val tasbihSoundOption: TasbihSoundOption = TasbihSoundOption.WATER_DROP_DEFAULT,
+    val isHeartbeatEnabled: Boolean = true,
+    val isNightModeEnabled: Boolean = true,
+    val heartScale: Float = HeartAppearanceDefaults.DEFAULT_SCALE,
+    val heartPosition: HeartPosition = HeartPosition.CENTER,
+    val isDhikrVoiceEnabled: Boolean = false,
+    val isIstighfarChantEnabled: Boolean = false,
+    val isVoicePromptEnabled: Boolean = false,
+    val audioVolume: Float = 0.75f,
+    val customAudioUri: String? = null,
+    val customAudioName: String? = null,
+    val ttsAvailable: Boolean = true,
+    val totalLifetimeCount: BigInteger = BigInteger.ZERO,
+    val healingSpots: List<HeartImpactSpot> = emptyList(),
+    val pendingBeadDrops: List<ActiveBeadDrop> = emptyList(),
+    val dhikrItems: List<DhikrConfigEntity> = emptyList(),
+    val completedWirds: List<WirdSessionEntity> = emptyList(),
+    val dailyLogs: List<DailyLogEntity> = emptyList(),
+    val externalDhikrLogs: List<ExternalDhikrLogEntity> = emptyList(),
+    val externalAdditionEvent: ExternalAdditionEvent? = null,
+    val externalCelebrationTrigger: Long = 0L,
+    val isAddingExternalCount: Boolean = false,
+    val externalAddError: String? = null,
+    val statistics: TasbihStatistics = TasbihStatistics(),
+    val statsPeriod: StatsPeriod = StatsPeriod.DAILY,
+    val customAdhkar: List<CustomDhikrEntity> = emptyList(),
+    val completionPhase: CompletionPhase = CompletionPhase.NORMAL,
+    val showCompletionDialog: Boolean = false,
+    val pulseTick: Long = 0L,
+    val activeSheet: ActiveSheet? = null,
+    val statusMessage: String? = null,
+    val isLoaded: Boolean = false
+) {
+    val safeTarget: BigInteger
+        get() = if (targetCount > BigInteger.ZERO) targetCount else BigInteger.ONE
+
+    val progress: Float
+        get() = TasbihNumberUtils.exactProgress(currentCount, safeTarget)
+
+    val heartStage: HeartStage
+        get() = HeartStage.fromProgress(progress)
+
+    val purityPercent: Int
+        get() = TasbihNumberUtils.exactPurityPercent(currentCount, safeTarget)
+
+    val isGoalReached: Boolean
+        get() = currentCount >= safeTarget
+
+    val externalTotalCount: BigInteger
+        get() = externalDhikrLogs.fold(BigInteger.ZERO) { acc, item ->
+            acc.add(item.effectiveAddedCountBig)
+        }
+}

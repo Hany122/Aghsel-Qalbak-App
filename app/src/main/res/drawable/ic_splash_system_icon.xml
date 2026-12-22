@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Explicit 288dp transparent canvas so Android 12+ frames the emblem cleanly without zoom/clipping -->
+    <item
+        android:width="288dp"
+        android:height="288dp">
+        <shape android:shape="rectangle">
+            <solid android:color="@android:color/transparent" />
+        </shape>
+    </item>
+    <item
+        android:width="188dp"
+        android:height="188dp"
+        android:drawable="@drawable/img_splash_heart_layer"
+        android:gravity="center" />
+</layer-list>

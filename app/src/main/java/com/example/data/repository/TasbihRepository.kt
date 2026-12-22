@@ -1,0 +1,591 @@
+package com.example.data.repository
+
+import com.example.data.local.CustomDhikrEntity
+import com.example.data.local.DailyLogEntity
+import com.example.data.local.DhikrConfigEntity
+import com.example.data.local.ExternalDhikrLogEntity
+import com.example.data.local.StoredTasbihState
+import com.example.data.local.TasbihDao
+import com.example.data.local.TasbihPreferences
+import com.example.data.local.WirdSessionEntity
+import com.example.data.local.effectiveAddedCountBig
+import com.example.data.local.effectiveCountBig
+import com.example.data.local.effectiveNewCountBig
+import com.example.data.local.effectivePreviousCountBig
+import com.example.data.local.effectiveTargetBig
+import com.example.data.local.effectiveTargetCountBig
+import com.example.domain.HeartAppearanceDefaults
+import com.example.domain.HeartPosition
+import com.example.domain.PlaybackSpeed
+import com.example.domain.TasbihNumberUtils
+import com.example.domain.TasbihPresets
+import com.example.domain.TasbihSoundOption
+import com.example.domain.TasbihStatisticsCalculator
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import org.json.JSONArray
+import org.json.JSONObject
+import java.math.BigInteger
+
+interface TasbihRepository {
+    val storedState: Flow<StoredTasbihState>
+    val completedWirds: Flow<List<WirdSessionEntity>>
+    val customAdhkar: Flow<List<CustomDhikrEntity>>
+    val dhikrConfigs: Flow<List<DhikrConfigEntity>>
+    val dailyLogs: Flow<List<DailyLogEntity>>
+    val externalDhikrLogs: Flow<List<ExternalDhikrLogEntity>>
+
+    suspend fun ensureSeedAdhkar()
+    suspend fun saveCount(currentCount: BigInteger, totalLifetimeCount: BigInteger)
+    suspend fun saveTarget(targetCount: BigInteger, activeDhikrText: String)
+    suspend fun saveSelectedDhikr(dhikr: String, id: Long? = null)
+    suspend fun savePlaybackSpeed(speed: PlaybackSpeed)
+    suspend fun saveContinueAfterTarget(enabled: Boolean)
+    suspend fun saveVibrationEnabled(enabled: Boolean)
+    suspend fun saveSoundEnabled(enabled: Boolean)
+    suspend fun saveTasbihSoundOption(option: TasbihSoundOption)
+    suspend fun saveHeartbeatEnabled(enabled: Boolean)
+    suspend fun saveNightModeEnabled(enabled: Boolean)
+    suspend fun saveHeartScale(scale: Float)
+    suspend fun saveHeartPosition(position: HeartPosition)
+    suspend fun saveDhikrVoiceEnabled(enabled: Boolean)
+    suspend fun saveIstighfarChantEnabled(enabled: Boolean)
+    suspend fun saveVoicePromptEnabled(enabled: Boolean)
+    suspend fun saveAudioVolume(volume: Float)
+    suspend fun saveCustomAudio(uri: String?, displayName: String?)
+    suspend fun saveHealingSpotsRaw(raw: String)
+    suspend fun resetCurrentCountOnly()
+    suspend fun recordCompletedWird(dhikrText: String, count: BigInteger, targetCount: BigInteger)
+    suspend fun incrementDhikrUsage(dhikrText: String, delta: Long)
+    suspend fun addCustomDhikr(text: String, defaultTarget: BigInteger = BigInteger.valueOf(100L)): Long
+    suspend fun updateDhikrConfig(item: DhikrConfigEntity)
+    suspend fun deleteCustomDhikrConfig(id: Long)
+    suspend fun deleteCustomDhikr(id: Long)
+    suspend fun deleteWirdSession(id: Long)
+    suspend fun clearAllHistory()
+    suspend fun recordExternalDhikrAddition(
+        operationId: String,
+        dhikrText: String,
+        addedCount: BigInteger,
+        previousCount: BigInteger,
+        newCount: BigInteger,
+        newLifetimeCount: BigInteger,
+        targetCount: BigInteger,
+        healingSpotsRaw: String,
+        crossedGoal: Boolean,
+        createdAtMillis: Long
+    ): Result<Boolean>
+    suspend fun exportBackupJson(): String
+    suspend fun importBackupJson(jsonString: String): Result<Int>
+}
+
+class DefaultTasbihRepository(
+    private val preferences: TasbihPreferences,
+    private val dao: TasbihDao
+) : TasbihRepository {
+
+    override val storedState: Flow<StoredTasbihState> = preferences.stateFlow
+    override val completedWirds: Flow<List<WirdSessionEntity>> = dao.observeWirdSessions()
+    override val customAdhkar: Flow<List<CustomDhikrEntity>> = dao.observeCustomAdhkar()
+    override val dhikrConfigs: Flow<List<DhikrConfigEntity>> = dao.observeDhikrConfigs()
+    override val dailyLogs: Flow<List<DailyLogEntity>> = dao.observeDailyLogs()
+    override val externalDhikrLogs: Flow<List<ExternalDhikrLogEntity>> = dao.observeExternalDhikrLogs()
+
+    override suspend fun ensureSeedAdhkar() {
+        if (dao.countDhikrConfigs() == 0) {
+            val seedItems = TasbihPresets.builtInSeedAdhkar.mapIndexed { index, (text, target) ->
+                DhikrConfigEntity(
+                    text = text,
+                    targetCount = target,
+                    isCustom = false,
+                    sortOrder = index,
+                    targetCountText = target.toString()
+                )
+            }
+            dao.insertDhikrConfigs(seedItems)
+        }
+    }
+
+    override suspend fun saveCount(currentCount: BigInteger, totalLifetimeCount: BigInteger) {
+        preferences.updateCountAndLifetime(currentCount, totalLifetimeCount)
+    }
+
+    override suspend fun saveTarget(targetCount: BigInteger, activeDhikrText: String) {
+        val safeTarget = if (targetCount > BigInteger.ZERO) targetCount else BigInteger.ONE
+        preferences.saveTargetCount(safeTarget)
+        dao.updateDhikrTargetByTextBig(
+            text = activeDhikrText,
+            target = TasbihNumberUtils.toSafeIntClamped(safeTarget, 1),
+            targetText = safeTarget.toString()
+        )
+    }
+
+    override suspend fun saveSelectedDhikr(dhikr: String, id: Long?) {
+        preferences.saveSelectedDhikr(dhikr, id)
+    }
+
+    override suspend fun savePlaybackSpeed(speed: PlaybackSpeed) {
+        preferences.savePlaybackSpeed(speed)
+    }
+
+    override suspend fun saveContinueAfterTarget(enabled: Boolean) {
+        preferences.saveContinueAfterTarget(enabled)
+    }
+
+    override suspend fun saveVibrationEnabled(enabled: Boolean) {
+        preferences.saveVibrationEnabled(enabled)
+    }
+
+    override suspend fun saveSoundEnabled(enabled: Boolean) {
+        preferences.saveSoundEnabled(enabled)
+    }
+
+    override suspend fun saveTasbihSoundOption(option: TasbihSoundOption) {
+        preferences.saveTasbihSoundOption(option)
+    }
+
+    override suspend fun saveHeartbeatEnabled(enabled: Boolean) {
+        preferences.saveHeartbeatEnabled(enabled)
+    }
+
+    override suspend fun saveNightModeEnabled(enabled: Boolean) {
+        preferences.saveNightModeEnabled(enabled)
+    }
+
+    override suspend fun saveHeartScale(scale: Float) {
+        preferences.saveHeartScale(scale)
+    }
+
+    override suspend fun saveHeartPosition(position: HeartPosition) {
+        preferences.saveHeartPosition(position)
+    }
+
+    override suspend fun saveDhikrVoiceEnabled(enabled: Boolean) {
+        preferences.saveDhikrVoiceEnabled(enabled)
+    }
+
+    override suspend fun saveIstighfarChantEnabled(enabled: Boolean) {
+        preferences.saveIstighfarChantEnabled(enabled)
+    }
+
+    override suspend fun saveVoicePromptEnabled(enabled: Boolean) {
+        preferences.saveVoicePromptEnabled(enabled)
+    }
+
+    override suspend fun saveAudioVolume(volume: Float) {
+        preferences.saveAudioVolume(volume)
+    }
+
+    override suspend fun saveCustomAudio(uri: String?, displayName: String?) {
+        preferences.saveCustomAudio(uri, displayName)
+    }
+
+    override suspend fun saveHealingSpotsRaw(raw: String) {
+        preferences.saveHealingSpotsRaw(raw)
+    }
+
+    override suspend fun resetCurrentCountOnly() {
+        preferences.resetCurrentCountOnly()
+    }
+
+    override suspend fun recordCompletedWird(dhikrText: String, count: BigInteger, targetCount: BigInteger) {
+        val safeCount = if (count >= BigInteger.ZERO) count else BigInteger.ZERO
+        val safeTarget = if (targetCount > BigInteger.ZERO) targetCount else BigInteger.ONE
+        dao.insertWirdSession(
+            WirdSessionEntity(
+                dhikrText = dhikrText,
+                count = TasbihNumberUtils.toSafeIntClamped(safeCount, 0),
+                targetCount = TasbihNumberUtils.toSafeIntClamped(safeTarget, 1),
+                countText = safeCount.toString(),
+                targetCountText = safeTarget.toString()
+            )
+        )
+    }
+
+    override suspend fun incrementDhikrUsage(dhikrText: String, delta: Long) {
+        val now = System.currentTimeMillis()
+        dao.addCountToDhikr(dhikrText, delta, now)
+
+        val dateKey = TasbihStatisticsCalculator.todayKey(now)
+        val existing = dao.getDailyLogCount(dateKey, dhikrText) ?: 0L
+        val updated = (existing + delta).coerceAtLeast(0L)
+        dao.upsertDailyLog(DailyLogEntity(dateKey = dateKey, dhikrText = dhikrText, count = updated))
+    }
+
+    override suspend fun addCustomDhikr(text: String, defaultTarget: BigInteger): Long {
+        val clean = text.trim()
+        val safeTarget = if (defaultTarget > BigInteger.ZERO) defaultTarget else BigInteger.ONE
+        return dao.insertDhikrConfig(
+            DhikrConfigEntity(
+                text = clean,
+                targetCount = TasbihNumberUtils.toSafeIntClamped(safeTarget, 1),
+                isCustom = true,
+                sortOrder = 100,
+                targetCountText = safeTarget.toString()
+            )
+        )
+    }
+
+    override suspend fun updateDhikrConfig(item: DhikrConfigEntity) {
+        dao.updateDhikrConfig(item)
+    }
+
+    override suspend fun deleteCustomDhikrConfig(id: Long) {
+        dao.deleteCustomDhikrConfig(id)
+    }
+
+    override suspend fun deleteCustomDhikr(id: Long) {
+        dao.deleteCustomDhikr(id)
+    }
+
+    override suspend fun deleteWirdSession(id: Long) {
+        dao.deleteWirdSession(id)
+    }
+
+    override suspend fun clearAllHistory() {
+        dao.clearAllWirdSessions()
+        dao.clearAllDailyLogs()
+    }
+
+    override suspend fun recordExternalDhikrAddition(
+        operationId: String,
+        dhikrText: String,
+        addedCount: BigInteger,
+        previousCount: BigInteger,
+        newCount: BigInteger,
+        newLifetimeCount: BigInteger,
+        targetCount: BigInteger,
+        healingSpotsRaw: String,
+        crossedGoal: Boolean,
+        createdAtMillis: Long
+    ): Result<Boolean> {
+        if (operationId.isBlank() || addedCount <= BigInteger.ZERO) {
+            return Result.failure(IllegalArgumentException("Invalid external dhikr addition"))
+        }
+        val safeDelta = TasbihNumberUtils.toSafeLongClamped(addedCount, 0L)
+        val dateKey = TasbihStatisticsCalculator.todayKey(createdAtMillis)
+        val safeTarget = if (targetCount > BigInteger.ZERO) targetCount else BigInteger.ONE
+        val entry = ExternalDhikrLogEntity(
+            operationId = operationId,
+            dhikrText = dhikrText,
+            addedCount = TasbihNumberUtils.toSafeIntClamped(addedCount, 1),
+            addedCountText = addedCount.toString(),
+            previousCountText = previousCount.coerceAtLeast(BigInteger.ZERO).toString(),
+            newCountText = newCount.coerceAtLeast(BigInteger.ZERO).toString(),
+            targetCountText = safeTarget.toString(),
+            operationType = ExternalDhikrLogEntity.TYPE_EXTERNAL_ADDITION,
+            createdAtMillis = createdAtMillis
+        )
+        val completedWird = if (crossedGoal) {
+            WirdSessionEntity(
+                dhikrText = dhikrText,
+                count = TasbihNumberUtils.toSafeIntClamped(newCount, 0),
+                targetCount = TasbihNumberUtils.toSafeIntClamped(safeTarget, 1),
+                completedAtMillis = createdAtMillis,
+                countText = newCount.coerceAtLeast(BigInteger.ZERO).toString(),
+                targetCountText = safeTarget.toString()
+            )
+        } else {
+            null
+        }
+
+        val insertedWirdId = try {
+            dao.recordExternalAdditionTransaction(
+                entry = entry,
+                dateKey = dateKey,
+                safeDelta = safeDelta,
+                completedWird = completedWird
+            )
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+
+        // Null means the unique operationId already existed (duplicate submission prevented).
+        if (insertedWirdId == null) {
+            return Result.success(false)
+        }
+
+        return try {
+            preferences.saveCountLifetimeAndSpots(
+                currentCount = newCount,
+                totalLifetimeCount = newLifetimeCount,
+                healingSpotsRaw = healingSpotsRaw
+            )
+            Result.success(true)
+        } catch (e: Exception) {
+            // Roll back the Room transaction so counter and external log never drift.
+            runCatching {
+                dao.rollbackExternalAdditionTransaction(
+                    operationId = operationId,
+                    dhikrText = dhikrText,
+                    dateKey = dateKey,
+                    safeDelta = safeDelta,
+                    timestampMillis = createdAtMillis,
+                    insertedWirdId = insertedWirdId
+                )
+            }
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun exportBackupJson(): String {
+        val state = preferences.stateFlow.first()
+        val sessions = dao.getAllWirdSessionsOnce()
+        val configs = dao.getAllDhikrConfigsOnce()
+        val logs = dao.getAllDailyLogsOnce()
+        val externalLogs = dao.getAllExternalDhikrLogsOnce()
+
+        val root = JSONObject().apply {
+            put("version", 1)
+            put("exportedAtMillis", System.currentTimeMillis())
+
+            put("state", JSONObject().apply {
+                put("currentCount", TasbihNumberUtils.toSafeIntClamped(state.currentCount, 0))
+                put("currentCountText", state.currentCount.toString())
+                put("targetCount", TasbihNumberUtils.toSafeIntClamped(state.targetCount, 1))
+                put("targetCountText", state.targetCount.toString())
+                put("selectedDhikr", state.selectedDhikr)
+                put("playbackSpeed", state.playbackSpeed.multiplier)
+                put("continueAfterTarget", state.continueAfterTarget)
+                put("isVibrationEnabled", state.isVibrationEnabled)
+                put("isSoundEnabled", state.isSoundEnabled)
+                put("tasbihSoundOption", state.tasbihSoundOption.id)
+                put("isHeartbeatEnabled", state.isHeartbeatEnabled)
+                put("isNightModeEnabled", state.isNightModeEnabled)
+                put("heartScale", state.heartScale.toDouble())
+                put("heartPosition", state.heartPosition.id)
+                put("isDhikrVoiceEnabled", state.isDhikrVoiceEnabled)
+                put("isIstighfarChantEnabled", state.isIstighfarChantEnabled)
+                put("isVoicePromptEnabled", state.isVoicePromptEnabled)
+                put("audioVolume", state.audioVolume.toDouble())
+                put("healingSpotsRaw", state.healingSpotsRaw)
+                put("totalLifetimeCount", TasbihNumberUtils.toSafeLongClamped(state.totalLifetimeCount, 0L))
+                put("totalLifetimeCountText", state.totalLifetimeCount.toString())
+            })
+
+            put("dhikrConfigs", JSONArray().apply {
+                configs.forEach { item ->
+                    val targetBig = item.effectiveTargetBig
+                    put(JSONObject().apply {
+                        put("text", item.text)
+                        put("targetCount", TasbihNumberUtils.toSafeIntClamped(targetBig, 1))
+                        put("targetCountText", targetBig.toString())
+                        put("isCustom", item.isCustom)
+                        put("totalCount", item.totalCount)
+                        put("lastUsedAtMillis", item.lastUsedAtMillis ?: JSONObject.NULL)
+                        put("sortOrder", item.sortOrder)
+                        put("createdAtMillis", item.createdAtMillis)
+                    })
+                }
+            })
+
+            put("wirdSessions", JSONArray().apply {
+                sessions.forEach { s ->
+                    val countBig = s.effectiveCountBig
+                    val targetBig = s.effectiveTargetBig
+                    put(JSONObject().apply {
+                        put("dhikrText", s.dhikrText)
+                        put("count", TasbihNumberUtils.toSafeIntClamped(countBig, 0))
+                        put("countText", countBig.toString())
+                        put("targetCount", TasbihNumberUtils.toSafeIntClamped(targetBig, 1))
+                        put("targetCountText", targetBig.toString())
+                        put("completedAtMillis", s.completedAtMillis)
+                    })
+                }
+            })
+
+            put("dailyLogs", JSONArray().apply {
+                logs.forEach { l ->
+                    put(JSONObject().apply {
+                        put("dateKey", l.dateKey)
+                        put("dhikrText", l.dhikrText)
+                        put("count", l.count)
+                    })
+                }
+            })
+
+            put("externalDhikrLogs", JSONArray().apply {
+                externalLogs.forEach { e ->
+                    val addedBig = e.effectiveAddedCountBig
+                    put(JSONObject().apply {
+                        put("operationId", e.operationId)
+                        put("dhikrText", e.dhikrText)
+                        put("addedCount", TasbihNumberUtils.toSafeIntClamped(addedBig, 1))
+                        put("addedCountText", addedBig.toString())
+                        put("previousCountText", e.effectivePreviousCountBig.toString())
+                        put("newCountText", e.effectiveNewCountBig.toString())
+                        put("targetCountText", e.effectiveTargetCountBig.toString())
+                        put("operationType", e.operationType)
+                        put("createdAtMillis", e.createdAtMillis)
+                    })
+                }
+            })
+        }
+        return root.toString(2)
+    }
+
+    override suspend fun importBackupJson(jsonString: String): Result<Int> {
+        return try {
+            val root = JSONObject(jsonString)
+            var restoredCount = 0
+
+            root.optJSONObject("state")?.let { s ->
+                val currentBig = TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("currentCountText", ""))
+                    ?: BigInteger.valueOf(s.optInt("currentCount", 0).coerceAtLeast(0).toLong())
+                val targetBig = TasbihNumberUtils.parsePositiveBigInteger(s.optString("targetCountText", ""))
+                    ?: BigInteger.valueOf(s.optInt("targetCount", TasbihPresets.DEFAULT_TARGET).coerceAtLeast(1).toLong())
+                val lifetimeBig = TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("totalLifetimeCountText", ""))
+                    ?: BigInteger.valueOf(s.optLong("totalLifetimeCount", 0L).coerceAtLeast(0L))
+                val snapshot = StoredTasbihState(
+                    currentCount = currentBig,
+                    targetCount = targetBig,
+                    selectedDhikr = s.optString("selectedDhikr", TasbihPresets.DEFAULT_DHIKR)
+                        .ifBlank { TasbihPresets.DEFAULT_DHIKR },
+                    playbackSpeed = PlaybackSpeed.fromMultiplier(s.optInt("playbackSpeed", 1)),
+                    continueAfterTarget = s.optBoolean("continueAfterTarget", false),
+                    isVibrationEnabled = s.optBoolean("isVibrationEnabled", true),
+                    isSoundEnabled = s.optBoolean("isSoundEnabled", false),
+                    tasbihSoundOption = TasbihSoundOption.fromId(
+                        s.optString("tasbihSoundOption", TasbihSoundOption.WATER_DROP_DEFAULT.id)
+                    ),
+                    isHeartbeatEnabled = s.optBoolean("isHeartbeatEnabled", true),
+                    isNightModeEnabled = s.optBoolean("isNightModeEnabled", true),
+                    heartScale = s.optDouble("heartScale", HeartAppearanceDefaults.DEFAULT_SCALE.toDouble())
+                        .toFloat()
+                        .coerceIn(HeartAppearanceDefaults.MIN_SCALE, HeartAppearanceDefaults.MAX_SCALE),
+                    heartPosition = HeartPosition.fromId(s.optString("heartPosition", HeartPosition.CENTER.id)),
+                    isDhikrVoiceEnabled = s.optBoolean("isDhikrVoiceEnabled", false),
+                    isIstighfarChantEnabled = s.optBoolean("isIstighfarChantEnabled", false),
+                    isVoicePromptEnabled = s.optBoolean("isVoicePromptEnabled", false),
+                    audioVolume = s.optDouble("audioVolume", 0.75).toFloat().coerceIn(0f, 1f),
+                    healingSpotsRaw = s.optString("healingSpotsRaw", ""),
+                    totalLifetimeCount = lifetimeBig
+                )
+                preferences.restoreSnapshot(snapshot)
+                restoredCount++
+            }
+
+            root.optJSONArray("dhikrConfigs")?.let { arr ->
+                val existingTexts = dao.getAllDhikrConfigsOnce().map { it.text }.toSet()
+                val toInsert = mutableListOf<DhikrConfigEntity>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val text = obj.optString("text", "").trim()
+                    if (text.isEmpty() || text in existingTexts) continue
+                    val targetBig = TasbihNumberUtils.parsePositiveBigInteger(obj.optString("targetCountText", ""))
+                        ?: BigInteger.valueOf(obj.optInt("targetCount", 100).coerceAtLeast(1).toLong())
+                    toInsert.add(
+                        DhikrConfigEntity(
+                            text = text,
+                            targetCount = TasbihNumberUtils.toSafeIntClamped(targetBig, 1),
+                            isCustom = obj.optBoolean("isCustom", true),
+                            totalCount = obj.optLong("totalCount", 0L).coerceAtLeast(0L),
+                            lastUsedAtMillis = if (obj.isNull("lastUsedAtMillis")) null else obj.optLong("lastUsedAtMillis"),
+                            sortOrder = obj.optInt("sortOrder", 100),
+                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+                            targetCountText = targetBig.toString()
+                        )
+                    )
+                }
+                if (toInsert.isNotEmpty()) {
+                    dao.insertDhikrConfigs(toInsert)
+                    restoredCount += toInsert.size
+                }
+            }
+
+            root.optJSONArray("wirdSessions")?.let { arr ->
+                val existingKeys = dao.getAllWirdSessionsOnce()
+                    .map { Triple(it.dhikrText, it.effectiveCountBig.toString(), it.completedAtMillis) to it.effectiveTargetBig.toString() }
+                    .toSet()
+                val toInsert = mutableListOf<WirdSessionEntity>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val text = obj.optString("dhikrText", "").trim()
+                    if (text.isEmpty()) continue
+                    val countBig = TasbihNumberUtils.parseNonNegativeBigInteger(obj.optString("countText", ""))
+                        ?: BigInteger.valueOf(obj.optInt("count", 0).coerceAtLeast(0).toLong())
+                    val targetBig = TasbihNumberUtils.parsePositiveBigInteger(obj.optString("targetCountText", ""))
+                        ?: BigInteger.valueOf(obj.optInt("targetCount", 100).coerceAtLeast(1).toLong())
+                    val completedAt = obj.optLong("completedAtMillis", System.currentTimeMillis())
+                    val key = Triple(text, countBig.toString(), completedAt) to targetBig.toString()
+                    if (key in existingKeys) continue
+                    toInsert.add(
+                        WirdSessionEntity(
+                            dhikrText = text,
+                            count = TasbihNumberUtils.toSafeIntClamped(countBig, 0),
+                            targetCount = TasbihNumberUtils.toSafeIntClamped(targetBig, 1),
+                            completedAtMillis = completedAt,
+                            countText = countBig.toString(),
+                            targetCountText = targetBig.toString()
+                        )
+                    )
+                }
+                if (toInsert.isNotEmpty()) {
+                    dao.insertWirdSessions(toInsert)
+                    restoredCount += toInsert.size
+                }
+            }
+
+            root.optJSONArray("dailyLogs")?.let { arr ->
+                val toInsert = mutableListOf<DailyLogEntity>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val dateKey = obj.optString("dateKey", "").trim()
+                    val text = obj.optString("dhikrText", "").trim()
+                    val count = obj.optLong("count", 0L).coerceAtLeast(0L)
+                    if (dateKey.isEmpty() || text.isEmpty()) continue
+                    val existing = dao.getDailyLogCount(dateKey, text) ?: 0L
+                    toInsert.add(DailyLogEntity(dateKey, text, maxOf(existing, count)))
+                }
+                if (toInsert.isNotEmpty()) {
+                    dao.upsertDailyLogs(toInsert)
+                    restoredCount += toInsert.size
+                }
+            }
+
+            root.optJSONArray("externalDhikrLogs")?.let { arr ->
+                val toInsert = mutableListOf<ExternalDhikrLogEntity>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val opId = obj.optString("operationId", "").trim()
+                    val text = obj.optString("dhikrText", TasbihPresets.DEFAULT_DHIKR).trim()
+                        .ifEmpty { TasbihPresets.DEFAULT_DHIKR }
+                    val addedBig = TasbihNumberUtils.parsePositiveBigInteger(obj.optString("addedCountText", ""))
+                        ?: BigInteger.valueOf(obj.optInt("addedCount", 0).toLong()).takeIf { it > BigInteger.ZERO }
+                        ?: continue
+                    if (opId.isEmpty()) continue
+                    val prevBig = TasbihNumberUtils.parseNonNegativeBigInteger(obj.optString("previousCountText", ""))
+                        ?: BigInteger.ZERO
+                    val newBig = TasbihNumberUtils.parseNonNegativeBigInteger(obj.optString("newCountText", ""))
+                        ?: prevBig.add(addedBig)
+                    val targetBig = TasbihNumberUtils.parsePositiveBigInteger(obj.optString("targetCountText", ""))
+                        ?: BigInteger.valueOf(TasbihPresets.DEFAULT_TARGET.toLong())
+                    toInsert.add(
+                        ExternalDhikrLogEntity(
+                            operationId = opId,
+                            dhikrText = text,
+                            addedCount = TasbihNumberUtils.toSafeIntClamped(addedBig, 1),
+                            addedCountText = addedBig.toString(),
+                            previousCountText = prevBig.toString(),
+                            newCountText = newBig.toString(),
+                            targetCountText = targetBig.toString(),
+                            operationType = obj.optString(
+                                "operationType",
+                                ExternalDhikrLogEntity.TYPE_EXTERNAL_ADDITION
+                            ),
+                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
+                        )
+                    )
+                }
+                if (toInsert.isNotEmpty()) {
+                    dao.insertExternalDhikrLogs(toInsert)
+                    restoredCount += toInsert.size
+                }
+            }
+
+            Result.success(restoredCount)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+}

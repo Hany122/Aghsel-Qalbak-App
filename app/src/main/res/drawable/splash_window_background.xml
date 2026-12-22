@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:startColor="#FF0B1020"
+                android:centerColor="#FF0E1D38"
+                android:endColor="#FF132949"
+                android:type="linear" />
+        </shape>
+    </item>
+    <item
+        android:width="228dp"
+        android:height="228dp"
+        android:drawable="@drawable/img_splash_heart_layer"
+        android:gravity="center" />
+</layer-list>

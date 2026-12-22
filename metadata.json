@@ -1,0 +1,8 @@
+{
+  "name": "Remix اغسل قلبك",
+  "description": "السبحة الإلكترونية بقلب نابض يتطهر تدريجياً مع كل تسبيحة وذكر",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
