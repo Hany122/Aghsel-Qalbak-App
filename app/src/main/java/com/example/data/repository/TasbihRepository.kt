@@ -56,6 +56,8 @@ interface TasbihRepository {
     suspend fun saveAudioVolume(volume: Float)
     suspend fun saveCustomAudio(uri: String?, displayName: String?)
     suspend fun saveHealingSpotsRaw(raw: String)
+    suspend fun saveGoodDeedsAndSins(goodDeedsCount: BigInteger, sinsCount: BigInteger)
+    suspend fun saveSinsCount(sinsCount: BigInteger)
     suspend fun resetCurrentCountOnly()
     suspend fun recordCompletedWird(dhikrText: String, count: BigInteger, targetCount: BigInteger)
     suspend fun incrementDhikrUsage(dhikrText: String, delta: Long)
@@ -188,6 +190,14 @@ class DefaultTasbihRepository(
 
     override suspend fun saveHealingSpotsRaw(raw: String) {
         preferences.saveHealingSpotsRaw(raw)
+    }
+
+    override suspend fun saveGoodDeedsAndSins(goodDeedsCount: BigInteger, sinsCount: BigInteger) {
+        preferences.saveGoodDeedsAndSins(goodDeedsCount, sinsCount)
+    }
+
+    override suspend fun saveSinsCount(sinsCount: BigInteger) {
+        preferences.saveSinsCount(sinsCount)
     }
 
     override suspend fun resetCurrentCountOnly() {
@@ -368,6 +378,8 @@ class DefaultTasbihRepository(
                 put("healingSpotsRaw", state.healingSpotsRaw)
                 put("totalLifetimeCount", TasbihNumberUtils.toSafeLongClamped(state.totalLifetimeCount, 0L))
                 put("totalLifetimeCountText", state.totalLifetimeCount.toString())
+                put("goodDeedsCountText", state.goodDeedsCount.toString())
+                put("sinsCountText", state.sinsCount.toString())
             })
 
             put("dhikrConfigs", JSONArray().apply {
@@ -481,7 +493,11 @@ class DefaultTasbihRepository(
                     isVoicePromptEnabled = s.optBoolean("isVoicePromptEnabled", false),
                     audioVolume = s.optDouble("audioVolume", 0.75).toFloat().coerceIn(0f, 1f),
                     healingSpotsRaw = s.optString("healingSpotsRaw", ""),
-                    totalLifetimeCount = lifetimeBig
+                    totalLifetimeCount = lifetimeBig,
+                    goodDeedsCount = TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("goodDeedsCountText", ""))
+                        ?: BigInteger.ZERO,
+                    sinsCount = TasbihNumberUtils.parseSignedBigInteger(s.optString("sinsCountText", ""))
+                        ?: BigInteger.ZERO
                 )
                 preferences.restoreSnapshot(snapshot)
                 restoredCount++

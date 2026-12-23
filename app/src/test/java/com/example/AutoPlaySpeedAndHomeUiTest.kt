@@ -96,6 +96,19 @@ private class SpeedTestFakeRepository(
         )
     }
 
+    override suspend fun saveGoodDeedsAndSins(goodDeedsCount: BigInteger, sinsCount: BigInteger) {
+        stored.value = stored.value.copy(
+            goodDeedsCount = goodDeedsCount.max(BigInteger.ZERO),
+            sinsCount = sinsCount
+        )
+    }
+
+    override suspend fun saveSinsCount(sinsCount: BigInteger) {
+        stored.value = stored.value.copy(
+            sinsCount = sinsCount
+        )
+    }
+
     override suspend fun saveTarget(targetCount: BigInteger, activeDhikrText: String) {
         stored.value = stored.value.copy(targetCount = targetCount)
     }

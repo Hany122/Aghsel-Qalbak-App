@@ -70,6 +70,21 @@ private class FakeExternalPrefs(
         )
     }
 
+    override suspend fun saveGoodDeedsAndSins(goodDeedsCount: BigInteger, sinsCount: BigInteger) {
+        if (failWrites) throw IOException("simulated write failure")
+        flow.value = flow.value.copy(
+            goodDeedsCount = goodDeedsCount.max(BigInteger.ZERO),
+            sinsCount = sinsCount
+        )
+    }
+
+    override suspend fun saveSinsCount(sinsCount: BigInteger) {
+        if (failWrites) throw IOException("simulated write failure")
+        flow.value = flow.value.copy(
+            sinsCount = sinsCount
+        )
+    }
+
     override suspend fun saveTargetCount(targetCount: BigInteger) {
         flow.value = flow.value.copy(targetCount = targetCount)
     }

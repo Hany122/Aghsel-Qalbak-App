@@ -11,6 +11,7 @@ import com.example.data.repository.TasbihRepository
 import com.example.domain.ActiveSheet
 import com.example.domain.CompletionPhase
 import com.example.domain.ExternalAdditionEvent
+import com.example.domain.GoodDeedsConfig
 import com.example.domain.HeartAppearanceDefaults
 import com.example.domain.HeartImpactSpot
 import com.example.domain.HeartPosition
@@ -101,6 +102,8 @@ class TasbihViewModel(
                     customAudioName = saved.customAudioName,
                     healingSpots = restoredSpots,
                     totalLifetimeCount = saved.totalLifetimeCount,
+                    goodDeedsCount = saved.goodDeedsCount,
+                    sinsCount = saved.sinsCount,
                     statistics = stats,
                     isLoaded = true
                 )
@@ -232,6 +235,9 @@ class TasbihViewModel(
         var reachedNow = false
         var options: AudioPlaybackOptions? = null
         var updatedSpots: List<HeartImpactSpot> = emptyList()
+        var isIstighfarTick = false
+        var updatedGoodDeeds = BigInteger.ZERO
+        var updatedSins = BigInteger.ZERO
 
         // Pause further increments on the completed wird while the full celebration plays.
         if (_uiState.value.completionPhase == CompletionPhase.CELEBRATION) {
@@ -244,6 +250,21 @@ class TasbihViewModel(
             target = state.safeTarget
             dhikr = state.selectedDhikr
             options = currentAudioOptions(state)
+            isIstighfarTick = TasbihStatisticsCalculator.isIstighfar(dhikr)
+
+            val goodDeedsDelta = BigInteger.valueOf(GoodDeedsConfig.GOOD_DEEDS_PER_ISTIGHFAR)
+            updatedGoodDeeds = if (isIstighfarTick) {
+                state.goodDeedsCount.add(goodDeedsDelta)
+            } else {
+                state.goodDeedsCount
+            }
+            updatedSins = if (isIstighfarTick) {
+                state.sinsCount.subtract(BigInteger.valueOf(GoodDeedsConfig.SINS_DECREASE_PER_ISTIGHFAR))
+            } else {
+                state.sinsCount
+            }
+            val nextGoodDeedsTick = if (isIstighfarTick) state.goodDeedsTick + 1L else state.goodDeedsTick
+            val nextSinsTick = if (isIstighfarTick) state.sinsTick + 1L else state.sinsTick
 
             val shouldAddPermanentRegion = if (target <= TasbihNumberUtils.BIG_240) {
                 state.healingSpots.size < 240
@@ -283,6 +304,10 @@ class TasbihViewModel(
             state.copy(
                 currentCount = newCount,
                 totalLifetimeCount = newLifetime,
+                goodDeedsCount = updatedGoodDeeds,
+                sinsCount = updatedSins,
+                goodDeedsTick = nextGoodDeedsTick,
+                sinsTick = nextSinsTick,
                 healingSpots = updatedSpots,
                 pulseTick = state.pulseTick + 1L,
                 completionPhase = nextPhase,
@@ -298,6 +323,9 @@ class TasbihViewModel(
         val serializedSpots = HeartImpactSpot.serializeList(updatedSpots)
         viewModelScope.launch {
             repository.saveCount(newCount, newLifetime)
+            if (isIstighfarTick) {
+                repository.saveGoodDeedsAndSins(updatedGoodDeeds, updatedSins)
+            }
             repository.saveHealingSpotsRaw(serializedSpots)
             repository.incrementDhikrUsage(dhikr, 1L)
             if (reachedNow) {
@@ -869,6 +897,21 @@ class TasbihViewModel(
     fun setHeartPosition(position: HeartPosition) {
         _uiState.update { it.copy(heartPosition = position) }
         viewModelScope.launch { repository.saveHeartPosition(position) }
+    }
+
+    /**
+     * Sets an optional symbolic starting sins balance (0 or positive integer)
+     * without affecting the tasbih counter, target, or accumulated good deeds.
+     */
+    fun setSymbolicSinsBalance(rawInput: String): Boolean {
+        val parsed = TasbihNumberUtils.parseNonNegativeBigInteger(rawInput) ?: return false
+        _uiState.update { state ->
+            state.copy(sinsCount = parsed)
+        }
+        viewModelScope.launch {
+            repository.saveSinsCount(parsed)
+        }
+        return true
     }
 
     fun toggleDhikrVoice() {

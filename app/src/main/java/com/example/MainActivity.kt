@@ -173,6 +173,7 @@ class MainActivity : ComponentActivity() {
                             onChangeHeartScale = viewModel::setHeartScale,
                             onResetHeartScale = viewModel::resetHeartScale,
                             onSelectHeartPosition = viewModel::setHeartPosition,
+                            onSetSymbolicSinsBalance = viewModel::setSymbolicSinsBalance,
                             onToggleContinueAfterTarget = viewModel::toggleContinueAfterTarget,
                             onToggleDhikrVoice = viewModel::toggleDhikrVoice,
                             onToggleIstighfarChant = viewModel::toggleIstighfarChant,

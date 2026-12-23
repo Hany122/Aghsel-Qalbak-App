@@ -452,6 +452,12 @@ data class ExternalAdditionEvent(
     val addedAmount: BigInteger
 )
 
+object GoodDeedsConfig {
+    const val GOOD_DEEDS_PER_ISTIGHFAR = 10L
+    const val SINS_DECREASE_PER_ISTIGHFAR = 1L
+    val SYMBOLIC_SINS_PRESETS: List<Int> = listOf(0, 33, 100, 500, 1000)
+}
+
 object TasbihPresets {
     const val DEFAULT_DHIKR = "أستغفر الله"
     const val DEFAULT_TARGET = 100
@@ -501,6 +507,10 @@ data class TasbihUiState(
     val customAudioName: String? = null,
     val ttsAvailable: Boolean = true,
     val totalLifetimeCount: BigInteger = BigInteger.ZERO,
+    val goodDeedsCount: BigInteger = BigInteger.ZERO,
+    val sinsCount: BigInteger = BigInteger.ZERO,
+    val goodDeedsTick: Long = 0L,
+    val sinsTick: Long = 0L,
     val healingSpots: List<HeartImpactSpot> = emptyList(),
     val pendingBeadDrops: List<ActiveBeadDrop> = emptyList(),
     val dhikrItems: List<DhikrConfigEntity> = emptyList(),

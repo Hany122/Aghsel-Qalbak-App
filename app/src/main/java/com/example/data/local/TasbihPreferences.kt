@@ -51,7 +51,9 @@ data class StoredTasbihState(
     val customAudioUri: String? = null,
     val customAudioName: String? = null,
     val healingSpotsRaw: String = "",
-    val totalLifetimeCount: BigInteger = BigInteger.ZERO
+    val totalLifetimeCount: BigInteger = BigInteger.ZERO,
+    val goodDeedsCount: BigInteger = BigInteger.ZERO,
+    val sinsCount: BigInteger = BigInteger.ZERO
 )
 
 interface TasbihPreferences {
@@ -80,6 +82,8 @@ interface TasbihPreferences {
     suspend fun saveAudioVolume(volume: Float)
     suspend fun saveCustomAudio(uri: String?, displayName: String?)
     suspend fun saveHealingSpotsRaw(raw: String)
+    suspend fun saveGoodDeedsAndSins(goodDeedsCount: BigInteger, sinsCount: BigInteger)
+    suspend fun saveSinsCount(sinsCount: BigInteger)
     suspend fun resetCurrentCountOnly()
     suspend fun restoreSnapshot(snapshot: StoredTasbihState)
 }
@@ -114,6 +118,8 @@ class DataStoreTasbihPreferences(
         val HEALING_SPOTS_RAW = stringPreferencesKey("healing_spots_raw")
         val TOTAL_LIFETIME_COUNT = longPreferencesKey("total_lifetime_count")
         val TOTAL_LIFETIME_COUNT_BIG = stringPreferencesKey("total_lifetime_count_big")
+        val GOOD_DEEDS_COUNT_BIG = stringPreferencesKey("good_deeds_count_big")
+        val SINS_COUNT_BIG = stringPreferencesKey("sins_count_big")
     }
 
     override val stateFlow: Flow<StoredTasbihState> = context.tasbihDataStore.data
@@ -166,7 +172,11 @@ class DataStoreTasbihPreferences(
                 customAudioUri = prefs[Keys.CUSTOM_AUDIO_URI],
                 customAudioName = prefs[Keys.CUSTOM_AUDIO_NAME],
                 healingSpotsRaw = prefs[Keys.HEALING_SPOTS_RAW] ?: "",
-                totalLifetimeCount = lifetimeBig
+                totalLifetimeCount = lifetimeBig,
+                goodDeedsCount = TasbihNumberUtils.parseNonNegativeBigInteger(prefs[Keys.GOOD_DEEDS_COUNT_BIG])
+                    ?: BigInteger.ZERO,
+                sinsCount = TasbihNumberUtils.parseSignedBigInteger(prefs[Keys.SINS_COUNT_BIG])
+                    ?: BigInteger.ZERO
             )
         }
 
@@ -319,6 +329,20 @@ class DataStoreTasbihPreferences(
         }
     }
 
+    override suspend fun saveGoodDeedsAndSins(goodDeedsCount: BigInteger, sinsCount: BigInteger) {
+        val safeGood = if (goodDeedsCount >= BigInteger.ZERO) goodDeedsCount else BigInteger.ZERO
+        context.tasbihDataStore.edit { prefs ->
+            prefs[Keys.GOOD_DEEDS_COUNT_BIG] = safeGood.toString()
+            prefs[Keys.SINS_COUNT_BIG] = sinsCount.toString()
+        }
+    }
+
+    override suspend fun saveSinsCount(sinsCount: BigInteger) {
+        context.tasbihDataStore.edit { prefs ->
+            prefs[Keys.SINS_COUNT_BIG] = sinsCount.toString()
+        }
+    }
+
     override suspend fun resetCurrentCountOnly() {
         context.tasbihDataStore.edit { prefs ->
             prefs[Keys.CURRENT_COUNT_BIG] = "0"
@@ -358,6 +382,12 @@ class DataStoreTasbihPreferences(
             prefs[Keys.HEALING_SPOTS_RAW] = snapshot.healingSpotsRaw
             prefs[Keys.TOTAL_LIFETIME_COUNT_BIG] = safeLifetime.toString()
             prefs[Keys.TOTAL_LIFETIME_COUNT] = TasbihNumberUtils.toSafeLongClamped(safeLifetime, 0L)
+            prefs[Keys.GOOD_DEEDS_COUNT_BIG] = if (snapshot.goodDeedsCount >= BigInteger.ZERO) {
+                snapshot.goodDeedsCount.toString()
+            } else {
+                "0"
+            }
+            prefs[Keys.SINS_COUNT_BIG] = snapshot.sinsCount.toString()
         }
     }
 }

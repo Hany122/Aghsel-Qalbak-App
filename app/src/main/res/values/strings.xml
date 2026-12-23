@@ -159,4 +159,13 @@
     <string name="action_reset_speed">طبيعي (1.0X)</string>
     <string name="cd_decrease_speed">تقليل سرعة التشغيل التلقائي</string>
     <string name="cd_increase_speed">زيادة سرعة التشغيل التلقائي</string>
+    <string name="label_good_deeds">حسنات رمزية</string>
+    <string name="label_sins">سيئات رمزية</string>
+    <string name="cd_good_deeds_card">عداد الحسنات الرمزي: %1$s</string>
+    <string name="cd_sins_card">عداد السيئات الرمزي: %1$s</string>
+    <string name="label_sins_settings_section">الرصيد الرمزي للسيئات</string>
+    <string name="label_sins_settings_desc">مؤشر تحفيزي رمزي اختياري ينقص بمقدار 1 عند كل استغفار ويمكن أن ينزل تحت الصفر بالسالب، وليس حسابًا حقيقيًا.</string>
+    <string name="label_sins_input_hint">أدخل رصيدًا رمزيًا (0 أو أكثر)</string>
+    <string name="action_apply_sins_balance">حفظ الرصيد</string>
+    <string name="error_invalid_sins_balance">الرجاء إدخال رقم صحيح غير سالب (0 أو أكثر)</string>
 </resources>

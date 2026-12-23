@@ -83,6 +83,19 @@ private class InMemoryTasbihRepository(
         )
     }
 
+    override suspend fun saveGoodDeedsAndSins(goodDeedsCount: BigInteger, sinsCount: BigInteger) {
+        stored.value = stored.value.copy(
+            goodDeedsCount = goodDeedsCount.max(BigInteger.ZERO),
+            sinsCount = sinsCount
+        )
+    }
+
+    override suspend fun saveSinsCount(sinsCount: BigInteger) {
+        stored.value = stored.value.copy(
+            sinsCount = sinsCount
+        )
+    }
+
     override suspend fun saveTarget(targetCount: BigInteger, activeDhikrText: String) {
         stored.value = stored.value.copy(targetCount = targetCount)
         configs.value = configs.value.map {
@@ -292,6 +305,8 @@ private class InMemoryTasbihRepository(
                 put("healingSpotsRaw", s.healingSpotsRaw)
                 put("totalLifetimeCount", com.example.domain.TasbihNumberUtils.toSafeLongClamped(s.totalLifetimeCount, 0L))
                 put("totalLifetimeCountText", s.totalLifetimeCount.toString())
+                put("goodDeedsCountText", s.goodDeedsCount.max(BigInteger.ZERO).toString())
+                put("sinsCountText", s.sinsCount.toString())
                 put("heartScale", s.heartScale.toDouble())
                 put("heartPosition", s.heartPosition.id)
                 put("tasbihSoundOption", s.tasbihSoundOption.id)
@@ -320,12 +335,18 @@ private class InMemoryTasbihRepository(
                     ?: BigInteger.valueOf(s.getInt("targetCount").toLong())
                 val life = com.example.domain.TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("totalLifetimeCountText", ""))
                     ?: BigInteger.valueOf(s.getLong("totalLifetimeCount"))
+                val goodDeeds = com.example.domain.TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("goodDeedsCountText", ""))
+                    ?: stored.value.goodDeedsCount
+                val sins = com.example.domain.TasbihNumberUtils.parseSignedBigInteger(s.optString("sinsCountText", ""))
+                    ?: stored.value.sinsCount
                 stored.value = stored.value.copy(
                     currentCount = cur,
                     targetCount = tgt,
                     selectedDhikr = s.getString("selectedDhikr"),
                     healingSpotsRaw = s.optString("healingSpotsRaw", ""),
                     totalLifetimeCount = life,
+                    goodDeedsCount = goodDeeds,
+                    sinsCount = sins,
                     heartScale = s.optDouble("heartScale", HeartAppearanceDefaults.DEFAULT_SCALE.toDouble())
                         .toFloat()
                         .coerceIn(HeartAppearanceDefaults.MIN_SCALE, HeartAppearanceDefaults.MAX_SCALE),

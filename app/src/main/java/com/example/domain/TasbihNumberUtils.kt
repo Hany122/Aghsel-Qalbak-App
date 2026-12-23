@@ -88,6 +88,31 @@ object TasbihNumberUtils {
     }
 
     /**
+     * Parses an arbitrary-size signed integer (positive, zero, or negative).
+     * Returns null for empty, blank, decimal, or non-numeric input.
+     */
+    fun parseSignedBigInteger(raw: String?): BigInteger? {
+        if (raw.isNullOrBlank()) return null
+        val trimmed = normalizeDigits(raw).trim()
+        if (trimmed.isEmpty()) return null
+        val isNegative = trimmed.startsWith('-') || trimmed.startsWith('\u2212')
+        val body = if (isNegative || trimmed.startsWith('+')) trimmed.substring(1) else trimmed
+        if (body.isEmpty()) return null
+        val cleaned = buildString(body.length) {
+            for (ch in body) {
+                when (ch) {
+                    in '0'..'9' -> append(ch)
+                    ',', '\u066C', '_', ' ', '\u00A0', '\u2009' -> Unit
+                    else -> return null
+                }
+            }
+        }
+        if (cleaned.isEmpty()) return null
+        val parsed = cleaned.toBigIntegerOrNull() ?: return null
+        return if (isNegative && parsed != BIG_ZERO) parsed.negate() else parsed
+    }
+
+    /**
      * Formats any non-negative [BigInteger] with readable ASCII thousands separators
      * (e.g. `100` -> `"100"`, `1000` -> `"1,000"`, `1000000000000` -> `"1,000,000,000,000"`).
      */

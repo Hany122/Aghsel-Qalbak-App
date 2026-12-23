@@ -81,6 +81,19 @@ private class BigTargetFakeRepository(
         )
     }
 
+    override suspend fun saveGoodDeedsAndSins(goodDeedsCount: BigInteger, sinsCount: BigInteger) {
+        storedFlow.value = storedFlow.value.copy(
+            goodDeedsCount = goodDeedsCount.max(BigInteger.ZERO),
+            sinsCount = sinsCount
+        )
+    }
+
+    override suspend fun saveSinsCount(sinsCount: BigInteger) {
+        storedFlow.value = storedFlow.value.copy(
+            sinsCount = sinsCount
+        )
+    }
+
     override suspend fun saveTarget(targetCount: BigInteger, activeDhikrText: String) {
         storedFlow.value = storedFlow.value.copy(targetCount = targetCount)
         configsFlow.value = configsFlow.value.map {
