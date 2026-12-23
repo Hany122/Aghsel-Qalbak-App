@@ -1,0 +1,266 @@
+name: Build & Publish Beta APK (Fixed Debug Key)
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'نشر GitHub Release عام بعد البناء (اتركه غير مفعّل في أول تشغيل لمراجعة APK فقط)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beta-debug-release
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: Aghsel-Qalbak-v1.0.0-Beta
+  RELEASE_TITLE: Aghsel-Qalbak-v1.0.0-Beta
+  APK_ASSET_NAME: Aghsel-Qalbak-Beta.apk
+  ARTIFACT_NAME: Aghsel-Qalbak-Beta-APK
+
+jobs:
+  build-beta-apk:
+    name: Build & Verify Beta APK (Artifact Only by Default)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    env:
+      DECODED_KEYSTORE: ${{ runner.temp }}/beta-debug-fixed.keystore
+      TARGET_DEBUG_KEYSTORE: ${{ github.workspace }}/debug.keystore
+      OUTPUT_DIR: ${{ runner.temp }}/beta-release
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate required Beta signing secrets
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          DEBUG_STORE_PASSWORD: ${{ secrets.DEBUG_STORE_PASSWORD }}
+          DEBUG_KEY_PASSWORD: ${{ secrets.DEBUG_KEY_PASSWORD }}
+          DEBUG_KEY_ALIAS: ${{ secrets.DEBUG_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for var in DEBUG_KEYSTORE_BASE64 DEBUG_STORE_PASSWORD DEBUG_KEY_PASSWORD DEBUG_KEY_ALIAS; do
+            if [ -z "${!var:-}" ]; then
+              echo "::error::Missing required GitHub Secret: ${var}. Refusing to generate a temporary keystore."
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "::error::Add all 4 required Beta signing secrets in GitHub Settings -> Secrets and variables -> Actions, then re-run this workflow."
+            exit 1
+          fi
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 37 platform & tools
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-37.0"
+          sdkmanager "build-tools;37.0.0" || true
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Decode & place fixed Debug Keystore for debugConfig
+        id: keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          DEBUG_STORE_PASSWORD: ${{ secrets.DEBUG_STORE_PASSWORD }}
+          DEBUG_KEY_PASSWORD: ${{ secrets.DEBUG_KEY_PASSWORD }}
+          DEBUG_KEY_ALIAS: ${{ secrets.DEBUG_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$DECODED_KEYSTORE"
+          chmod 600 "$DECODED_KEYSTORE"
+          test -s "$DECODED_KEYSTORE"
+
+          EXPECTED_SHA256=$(keytool -list -v \
+            -keystore "$DECODED_KEYSTORE" \
+            -storepass:env DEBUG_STORE_PASSWORD \
+            -alias "$DEBUG_KEY_ALIAS" \
+            | awk '/SHA256:/ {print $2; exit}' \
+            | tr -d ':' \
+            | tr '[:upper:]' '[:lower:]')
+
+          if [ -z "$EXPECTED_SHA256" ]; then
+            echo "::error::Could not read SHA-256 certificate fingerprint from decoded keystore/alias. Verify DEBUG_KEYSTORE_BASE64, DEBUG_STORE_PASSWORD, and DEBUG_KEY_ALIAS."
+            exit 1
+          fi
+
+          # Gradle debugConfig reads file("${rootDir}/debug.keystore") with alias "androiddebugkey" and password "android".
+          rm -f "$TARGET_DEBUG_KEYSTORE"
+          if [ "$DEBUG_KEY_ALIAS" = "androiddebugkey" ] && [ "$DEBUG_STORE_PASSWORD" = "android" ] && [ "$DEBUG_KEY_PASSWORD" = "android" ]; then
+            cp "$DECODED_KEYSTORE" "$TARGET_DEBUG_KEYSTORE"
+          else
+            keytool -importkeystore -noprompt \
+              -srckeystore "$DECODED_KEYSTORE" \
+              -srcstorepass:env DEBUG_STORE_PASSWORD \
+              -srckeypass:env DEBUG_KEY_PASSWORD \
+              -srcalias "$DEBUG_KEY_ALIAS" \
+              -destkeystore "$TARGET_DEBUG_KEYSTORE" \
+              -deststoretype PKCS12 \
+              -deststorepass android \
+              -destkeypass android \
+              -destalias androiddebugkey > /dev/null
+          fi
+          chmod 600 "$TARGET_DEBUG_KEYSTORE"
+          test -s "$TARGET_DEBUG_KEYSTORE"
+
+          # Double-check the placed ${rootDir}/debug.keystore holds the exact same certificate before invoking Gradle
+          PLACED_SHA256=$(keytool -list -v \
+            -keystore "$TARGET_DEBUG_KEYSTORE" \
+            -storepass android \
+            -alias androiddebugkey \
+            | awk '/SHA256:/ {print $2; exit}' \
+            | tr -d ':' \
+            | tr '[:upper:]' '[:lower:]')
+
+          if [ -z "$PLACED_SHA256" ] || [ "$PLACED_SHA256" != "$EXPECTED_SHA256" ]; then
+            echo "::error::Placed debug.keystore SHA-256 (${PLACED_SHA256:-none}) does not match decoded secret keystore (${EXPECTED_SHA256})."
+            exit 1
+          fi
+
+          echo "expected_sha256=${EXPECTED_SHA256}" >> "$GITHUB_OUTPUT"
+          echo "Verified ${TARGET_DEBUG_KEYSTORE} matches fixed secret key (public SHA-256): ${EXPECTED_SHA256}"
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Verify APK signature with apksigner against fixed key
+        id: apk
+        env:
+          EXPECTED_SHA256: ${{ steps.keystore.outputs.expected_sha256 }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUTPUT_DIR"
+
+          RAW_APK="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$RAW_APK" ]; then
+            RAW_APK=$(find app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' | head -n 1 || true)
+          fi
+
+          if [ -z "$RAW_APK" ] || [ ! -s "$RAW_APK" ]; then
+            echo "::error::Debug APK was not produced under app/build/outputs/apk/debug/"
+            ls -la app/build/outputs/apk/debug/ || true
+            exit 1
+          fi
+
+          FINAL_PATH="${OUTPUT_DIR}/${APK_ASSET_NAME}"
+          cp "$RAW_APK" "$FINAL_PATH"
+          test -s "$FINAL_PATH"
+
+          ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          APKSIGNER=$(find "$ANDROID_SDK/build-tools" -type f -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under ${ANDROID_SDK}/build-tools"
+            exit 1
+          fi
+
+          CERT_OUTPUT=$("$APKSIGNER" verify --print-certs "$FINAL_PATH")
+          echo "$CERT_OUTPUT"
+
+          SIGNER_COUNT=$(echo "$CERT_OUTPUT" | grep -ic 'SHA-256 digest:' || true)
+          APK_SHA256=$(echo "$CERT_OUTPUT" \
+            | grep -i 'SHA-256 digest:' \
+            | head -n 1 \
+            | awk '{print $NF}' \
+            | tr -d ':' \
+            | tr '[:upper:]' '[:lower:]')
+
+          if [ "$SIGNER_COUNT" -lt 1 ] || [ -z "$APK_SHA256" ]; then
+            echo "::error::Could not extract signing certificate SHA-256 from APK using apksigner."
+            exit 1
+          fi
+
+          if [ "$APK_SHA256" != "$EXPECTED_SHA256" ]; then
+            echo "::error::Signature mismatch! APK SHA-256 (${APK_SHA256}) != expected fixed key SHA-256 (${EXPECTED_SHA256})."
+            exit 1
+          fi
+
+          APK_SIZE=$(du -h "$FINAL_PATH" | awk '{print $1}')
+          APK_FILE_SHA256=$(sha256sum "$FINAL_PATH" | awk '{print $1}')
+
+          echo "============================================================"
+          echo "SIGNATURE CHECK: PASS"
+          echo "Expected key SHA-256 : ${EXPECTED_SHA256}"
+          echo "Actual APK   SHA-256 : ${APK_SHA256}"
+          echo "APK file name        : ${APK_ASSET_NAME} (${APK_SIZE})"
+          echo "APK file SHA-256     : ${APK_FILE_SHA256}"
+          echo "============================================================"
+
+          {
+            echo "### Beta APK Signature Verification"
+            echo ""
+            echo "| الفحص | القيمة |"
+            echo "| :--- | :--- |"
+            echo "| الحالة | **PASS (متطابق)** |"
+            echo "| اسم الملف | \`${APK_ASSET_NAME}\` (${APK_SIZE}) |"
+            echo "| بصمة المفتاح المتوقعة (SHA-256) | \`${EXPECTED_SHA256}\` |"
+            echo "| بصمة شهادة APK الفعلية (SHA-256) | \`${APK_SHA256}\` |"
+            echo "| بصمة ملف APK (SHA-256) | \`${APK_FILE_SHA256}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "apk_path=${FINAL_PATH}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Beta APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: ${{ steps.apk.outputs.apk_path }}
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Clean up temporary keystore files
+        if: always()
+        run: rm -f "$DECODED_KEYSTORE" "$TARGET_DEBUG_KEYSTORE"
+
+  publish-beta-release:
+    name: Publish Public GitHub Release (Optional)
+    needs: build-beta-apk
+    if: ${{ inputs.publish_release }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download verified Beta APK Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: ${{ runner.temp }}/release-asset
+
+      - name: Publish Public GitHub Release (Beta)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ env.RELEASE_TITLE }}
+          draft: false
+          prerelease: true
+          files: ${{ runner.temp }}/release-asset/${{ env.APK_ASSET_NAME }}
+          body: |
+            إصدار تجريبي مجاني (**Beta**) من تطبيق **اغسل قلبك** جاهز للتحميل والتثبيت المباشر على هواتف Android، وليس إصدار Google Play رسميًا.
+
+            ### طريقة التحميل والتثبيت
+            1. اضغط على ملف **`Aghsel-Qalbak-Beta.apk`** في قسم **Assets** بالأسفل لتحميل التطبيق.
+            2. افتح الملف على هاتفك ووافق على خيار السماح بالتثبيت من هذا المصدر عند ظهوره.
+            3. إذا كانت لديك نسخة سابقة بتوقيع مختلف ورفض الهاتف التحديث: صدّر نسخة احتياطية **JSON** من إعدادات التطبيق أولًا، ثم احذف النسخة القديمة وثبّت هذه النسخة.
