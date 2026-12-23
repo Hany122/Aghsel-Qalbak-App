@@ -1,0 +1,170 @@
+name: Setup Fixed Beta Debug Key (Run Once)
+
+on:
+  workflow_dispatch:
+    inputs:
+      overwrite_existing:
+        description: 'استبدال الأسرار الموجودة مسبقًا؟ (اتركه غير مفعّل للحماية من تغيير المفتاح بالخطأ)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: setup-beta-debug-key
+  cancel-in-progress: false
+
+jobs:
+  bootstrap-fixed-beta-key:
+    name: Generate & Save Fixed Beta Key to GitHub Secrets
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    env:
+      TEMP_KEYSTORE: ${{ runner.temp }}/beta-debug-init.keystore
+      KEY_ALIAS: beta-debug-key
+
+    steps:
+      - name: Validate temporary setup token
+        env:
+          GH_TOKEN: ${{ secrets.BOOTSTRAP_SECRETS_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "::error::Missing required temporary secret: BOOTSTRAP_SECRETS_TOKEN"
+            echo "::error::Create a Fine-grained PAT scoped ONLY to this repository with Secrets (Read and write), save it as BOOTSTRAP_SECRETS_TOKEN, and run this workflow once."
+            exit 1
+          fi
+
+      - name: Guard against overwriting existing Beta signing secrets
+        env:
+          GH_TOKEN: ${{ secrets.BOOTSTRAP_SECRETS_TOKEN }}
+          OVERWRITE_EXISTING: ${{ inputs.overwrite_existing }}
+        run: |
+          set -euo pipefail
+          existing=()
+          for secret_name in DEBUG_KEYSTORE_BASE64 DEBUG_STORE_PASSWORD DEBUG_KEY_PASSWORD DEBUG_KEY_ALIAS; do
+            HTTP_CODE=$(curl -sS -o /dev/null -w "%{http_code}" \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/secrets/${secret_name}")
+            if [ "$HTTP_CODE" = "200" ]; then
+              existing+=("$secret_name")
+            elif [ "$HTTP_CODE" != "404" ]; then
+              echo "::error::Unexpected HTTP ${HTTP_CODE} checking secret ${secret_name}. Verify BOOTSTRAP_SECRETS_TOKEN is valid and has Secrets (Read and write) permission on this repository only."
+              exit 1
+            fi
+          done
+
+          if [ "${#existing[@]}" -gt 0 ] && [ "${OVERWRITE_EXISTING}" != "true" ]; then
+            echo "::error::Existing Beta signing secret(s) detected: ${existing[*]}. Refusing to overwrite the fixed key."
+            echo "::error::No key was created or modified."
+            exit 1
+          fi
+          echo "Pre-check passed (safe to initialize fixed Beta signing key)."
+
+      - name: Set up JDK 21 (for keytool)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Generate fixed Beta keystore, save secrets & verify
+        env:
+          GH_TOKEN: ${{ secrets.BOOTSTRAP_SECRETS_TOKEN }}
+        run: |
+          set -euo pipefail
+          trap 'rm -f "$TEMP_KEYSTORE"' EXIT
+
+          # Generate strong random password (192-bit entropy) and mask immediately
+          BETA_STORE_PASSWORD=$(openssl rand -base64 24 | tr -d '\r\n')
+          BETA_KEY_PASSWORD="$BETA_STORE_PASSWORD"
+          echo "::add-mask::${BETA_STORE_PASSWORD}"
+          export BETA_STORE_PASSWORD BETA_KEY_PASSWORD
+
+          # Generate one fixed PKCS12 signing keystore (never committed, uploaded, or cached)
+          rm -f "$TEMP_KEYSTORE"
+          keytool -genkeypair -noprompt \
+            -keystore "$TEMP_KEYSTORE" \
+            -storetype PKCS12 \
+            -storepass:env BETA_STORE_PASSWORD \
+            -keypass:env BETA_KEY_PASSWORD \
+            -alias "$KEY_ALIAS" \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Aghsel Qalbak Beta,O=Aghsel Qalbak,C=US"
+
+          chmod 600 "$TEMP_KEYSTORE"
+          test -s "$TEMP_KEYSTORE"
+
+          # Extract public certificate SHA-256 fingerprint (safe to show in summary/logs)
+          PUBLIC_SHA256=$(keytool -list -v \
+            -keystore "$TEMP_KEYSTORE" \
+            -storepass:env BETA_STORE_PASSWORD \
+            -alias "$KEY_ALIAS" \
+            | awk '/SHA256:/ {print $2; exit}' \
+            | tr -d ':' \
+            | tr '[:upper:]' '[:lower:]')
+
+          if [ -z "$PUBLIC_SHA256" ]; then
+            echo "::error::Failed to verify generated keystore certificate fingerprint."
+            exit 1
+          fi
+
+          # Encode single-line Base64 in memory and mask immediately
+          KEYSTORE_B64=$(base64 -w 0 "$TEMP_KEYSTORE" | tr -d '\r\n')
+          echo "::add-mask::${KEYSTORE_B64}"
+
+          if [ -z "$KEYSTORE_B64" ]; then
+            echo "::error::Base64 encoding of keystore produced empty output."
+            exit 1
+          fi
+
+          # Save directly to GitHub Repository Secrets via stdin (never printed or saved in repo)
+          printf '%s' "$KEYSTORE_B64"        | gh secret set DEBUG_KEYSTORE_BASE64 --repo "$GITHUB_REPOSITORY"
+          printf '%s' "$BETA_STORE_PASSWORD" | gh secret set DEBUG_STORE_PASSWORD  --repo "$GITHUB_REPOSITORY"
+          printf '%s' "$BETA_KEY_PASSWORD"   | gh secret set DEBUG_KEY_PASSWORD    --repo "$GITHUB_REPOSITORY"
+          printf '%s' "$KEY_ALIAS"           | gh secret set DEBUG_KEY_ALIAS       --repo "$GITHUB_REPOSITORY"
+
+          # Verify all 4 secrets exist via GitHub REST API (metadata only — never returns values)
+          verified=0
+          for secret_name in DEBUG_KEYSTORE_BASE64 DEBUG_STORE_PASSWORD DEBUG_KEY_PASSWORD DEBUG_KEY_ALIAS; do
+            updated_at=$(gh api "repos/${GITHUB_REPOSITORY}/actions/secrets/${secret_name}" --jq '.updated_at' 2>/dev/null || true)
+            if [ -z "$updated_at" ]; then
+              echo "::error::Verification failed: secret ${secret_name} was not found after saving."
+              exit 1
+            fi
+            echo "Verified secret saved: ${secret_name} (updated_at: ${updated_at})"
+            verified=$((verified + 1))
+          done
+
+          # Immediately wipe sensitive shell variables and temp keystore file
+          unset KEYSTORE_B64 BETA_STORE_PASSWORD BETA_KEY_PASSWORD
+          rm -f "$TEMP_KEYSTORE"
+
+          echo "============================================================"
+          echo "BOOTSTRAP SUCCESS: ${verified}/4 Beta signing secrets saved."
+          echo "Public Beta signing certificate SHA-256: ${PUBLIC_SHA256}"
+          echo "NEXT STEP: Immediately revoke the temporary Fine-grained PAT and delete BOOTSTRAP_SECRETS_TOKEN!"
+          echo "============================================================"
+
+          {
+            echo "### Fixed Beta Signing Key Initialized"
+            echo ""
+            echo "| البند | القيمة |"
+            echo "| :--- | :--- |"
+            echo "| الأسرار المحفوظة والمؤكدة | **${verified}/4** (\`DEBUG_KEYSTORE_BASE64\`, \`DEBUG_STORE_PASSWORD\`, \`DEBUG_KEY_PASSWORD\`, \`DEBUG_KEY_ALIAS\`) |"
+            echo "| الاسم المستعار (Alias) | \`${KEY_ALIAS}\` |"
+            echo "| البصمة العامة للشهادة (SHA-256) | \`${PUBLIC_SHA256}\` |"
+            echo ""
+            echo "**خطوة أمان إلزامية الآن:** احذف الرمز المؤقت (Fine-grained PAT) من إعدادات حسابك واحذف السر \`BOOTSTRAP_SECRETS_TOKEN\` من إعدادات المستودع."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clean up temporary keystore file
+        if: always()
+        run: rm -f "$TEMP_KEYSTORE"
