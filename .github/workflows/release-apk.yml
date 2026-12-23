@@ -2,6 +2,17 @@ name: Build Signed Release APK
 
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'نشر GitHub Release مباشر لتحميل التطبيق (APK)'
+        required: false
+        type: boolean
+        default: true
+      release_tag:
+        description: 'رقم الإصدار / الوسم (مثال: v1.0.0)'
+        required: false
+        type: string
+        default: 'v1.0.0'
   push:
     tags:
       - 'v*'
@@ -91,6 +102,8 @@ jobs:
 
       - name: Prepare & verify signed Release APK
         id: apk
+        env:
+          INPUT_RELEASE_TAG: ${{ github.event.inputs.release_tag }}
         run: |
           set -euo pipefail
           mkdir -p "$OUTPUT_DIR"
@@ -104,7 +117,12 @@ jobs:
             VERSION_LABEL="${GITHUB_REF_NAME}"
           else
             VERSION_NAME=$(grep -oE 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n 1 | cut -d'"' -f2)
-            VERSION_LABEL="v${VERSION_NAME:-1.0}"
+            RAW_TAG="${INPUT_RELEASE_TAG:-v${VERSION_NAME:-1.0}}"
+            if [[ ! "$RAW_TAG" =~ ^[vV]?[0-9A-Za-z._-]+$ ]]; then
+              echo "::error::Invalid release_tag format. Use alphanumeric characters, dots, hyphens, or underscores (e.g. v1.0.0)."
+              exit 1
+            fi
+            VERSION_LABEL="$RAW_TAG"
           fi
 
           FINAL_NAME="aghsel-qalbak-${VERSION_LABEL}-release.apk"
@@ -132,11 +150,18 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
-      - name: Publish GitHub Release (on version tag)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release)
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.apk.outputs.version_label }}
+          target_commitish: ${{ github.sha }}
           name: اغسل قلبك ${{ steps.apk.outputs.version_label }}
+          body: |
+            إصدار Android رسمي موقّع من تطبيق **اغسل قلبك**.
+
+            - لتحميل التطبيق مباشرة: اختر ملف `${{ steps.apk.outputs.apk_name }}` من قسم **Assets** بالأسفل.
+            - إذا كانت لديك نسخة تجريبية سابقة (Debug): يُرجى تصدير نسخة احتياطية JSON من إعدادات التطبيق أولًا، ثم حذف النسخة القديمة قبل تثبيت هذه النسخة بسبب اختلاف التوقيع.
           files: ${{ steps.apk.outputs.apk_path }}
           generate_release_notes: true
           make_latest: "true"
