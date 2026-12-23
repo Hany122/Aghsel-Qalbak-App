@@ -24,7 +24,7 @@ jobs:
       contents: read
 
     env:
-      TEMP_KEYSTORE: ${{ runner.temp }}/beta-debug-init.keystore
+      TEMP_KEYSTORE_NAME: beta-debug-init.keystore
       KEY_ALIAS: beta-debug-key
 
     steps:
@@ -78,6 +78,7 @@ jobs:
           GH_TOKEN: ${{ secrets.BOOTSTRAP_SECRETS_TOKEN }}
         run: |
           set -euo pipefail
+          TEMP_KEYSTORE="${RUNNER_TEMP}/${TEMP_KEYSTORE_NAME}"
           trap 'rm -f "$TEMP_KEYSTORE"' EXIT
 
           # Generate strong random password (192-bit entropy) and mask immediately
@@ -167,4 +168,6 @@ jobs:
 
       - name: Clean up temporary keystore file
         if: always()
-        run: rm -f "$TEMP_KEYSTORE"
+        run: |
+          TEMP_KEYSTORE="${RUNNER_TEMP}/${TEMP_KEYSTORE_NAME}"
+          rm -f "$TEMP_KEYSTORE"
