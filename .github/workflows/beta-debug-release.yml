@@ -260,7 +260,7 @@ jobs:
   publish-beta-release:
     name: Publish Public GitHub Release (Optional)
     needs: build-beta-apk
-    if: ${{ inputs.publish_release }}
+    if: ${{ success() && inputs.publish_release }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -280,11 +280,12 @@ jobs:
           name: ${{ env.RELEASE_TITLE }}
           draft: false
           prerelease: true
+          overwrite_files: true
           files: ${{ runner.temp }}/release-asset/${{ env.APK_ASSET_NAME }}
           body: |
             إصدار تجريبي مجاني (**Beta**) من تطبيق **اغسل قلبك** جاهز للتحميل والتثبيت المباشر على هواتف Android، وليس إصدار Google Play رسميًا.
 
             ### طريقة التحميل والتثبيت
-            1. اضغط على ملف **`Aghsel-Qalbak-Beta.apk`** في قسم **Assets** بالأسفل لتحميل التطبيق.
+            1. اضغط على ملف **`Aghsel-Qalbak-Beta.apk`** في قسم **Assets** بالأسفل لتحميل أحدث نسخة Beta (نفس رابط التحميل ثابت دائمًا ويُحدَّث تلقائيًا).
             2. افتح الملف على هاتفك ووافق على خيار السماح بالتثبيت من هذا المصدر عند ظهوره.
             3. إذا كانت لديك نسخة سابقة بتوقيع مختلف ورفض الهاتف التحديث: صدّر نسخة احتياطية **JSON** من إعدادات التطبيق أولًا، ثم احذف النسخة القديمة وثبّت هذه النسخة.
