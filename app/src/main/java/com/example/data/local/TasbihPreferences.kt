@@ -14,6 +14,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.HeartAppearanceDefaults
 import com.example.domain.HeartPosition
 import com.example.domain.PlaybackSpeed
+import com.example.domain.PlaybackSpeedConfig
 import com.example.domain.TasbihNumberUtils
 import com.example.domain.TasbihPresets
 import com.example.domain.TasbihSoundOption
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import java.io.IOException
 import java.math.BigInteger
+import kotlin.math.roundToInt
 
 private val Context.tasbihDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "wash_heart_tasbih_prefs"
@@ -33,6 +35,7 @@ data class StoredTasbihState(
     val selectedDhikr: String = TasbihPresets.DEFAULT_DHIKR,
     val selectedDhikrId: Long? = null,
     val playbackSpeed: PlaybackSpeed = PlaybackSpeed.SPEED_1X,
+    val playbackSpeedMultiplier: Float = PlaybackSpeedConfig.DEFAULT_MULTIPLIER,
     val continueAfterTarget: Boolean = false,
     val isVibrationEnabled: Boolean = true,
     val isSoundEnabled: Boolean = false,
@@ -62,6 +65,7 @@ interface TasbihPreferences {
     suspend fun saveTargetCount(targetCount: BigInteger)
     suspend fun saveSelectedDhikr(dhikr: String, id: Long? = null)
     suspend fun savePlaybackSpeed(speed: PlaybackSpeed)
+    suspend fun savePlaybackSpeedMultiplier(multiplier: Float)
     suspend fun saveContinueAfterTarget(enabled: Boolean)
     suspend fun saveVibrationEnabled(enabled: Boolean)
     suspend fun saveSoundEnabled(enabled: Boolean)
@@ -92,6 +96,7 @@ class DataStoreTasbihPreferences(
         val SELECTED_DHIKR = stringPreferencesKey("selected_dhikr")
         val SELECTED_DHIKR_ID = longPreferencesKey("selected_dhikr_id")
         val PLAYBACK_SPEED = intPreferencesKey("playback_speed")
+        val PLAYBACK_SPEED_MULTIPLIER = floatPreferencesKey("playback_speed_multiplier")
         val CONTINUE_AFTER_TARGET = booleanPreferencesKey("continue_after_target")
         val VIBRATION_ENABLED = booleanPreferencesKey("vibration_enabled")
         val SOUND_ENABLED = booleanPreferencesKey("sound_enabled")
@@ -133,7 +138,18 @@ class DataStoreTasbihPreferences(
                 selectedDhikr = prefs[Keys.SELECTED_DHIKR]?.takeIf { it.isNotBlank() }
                     ?: TasbihPresets.DEFAULT_DHIKR,
                 selectedDhikrId = prefs[Keys.SELECTED_DHIKR_ID],
-                playbackSpeed = PlaybackSpeed.fromMultiplier(prefs[Keys.PLAYBACK_SPEED] ?: 1),
+                playbackSpeed = PlaybackSpeed.fromMultiplier(
+                    PlaybackSpeedConfig.normalize(
+                        prefs[Keys.PLAYBACK_SPEED_MULTIPLIER]
+                            ?: prefs[Keys.PLAYBACK_SPEED]?.toFloat()
+                            ?: PlaybackSpeedConfig.DEFAULT_MULTIPLIER
+                    )
+                ),
+                playbackSpeedMultiplier = PlaybackSpeedConfig.normalize(
+                    prefs[Keys.PLAYBACK_SPEED_MULTIPLIER]
+                        ?: prefs[Keys.PLAYBACK_SPEED]?.toFloat()
+                        ?: PlaybackSpeedConfig.DEFAULT_MULTIPLIER
+                ),
                 continueAfterTarget = prefs[Keys.CONTINUE_AFTER_TARGET] ?: false,
                 isVibrationEnabled = prefs[Keys.VIBRATION_ENABLED] ?: true,
                 isSoundEnabled = prefs[Keys.SOUND_ENABLED] ?: false,
@@ -199,8 +215,14 @@ class DataStoreTasbihPreferences(
     }
 
     override suspend fun savePlaybackSpeed(speed: PlaybackSpeed) {
+        savePlaybackSpeedMultiplier(speed.multiplier.toFloat())
+    }
+
+    override suspend fun savePlaybackSpeedMultiplier(multiplier: Float) {
+        val normalized = PlaybackSpeedConfig.normalize(multiplier)
         context.tasbihDataStore.edit { prefs ->
-            prefs[Keys.PLAYBACK_SPEED] = speed.multiplier
+            prefs[Keys.PLAYBACK_SPEED_MULTIPLIER] = normalized
+            prefs[Keys.PLAYBACK_SPEED] = normalized.roundToInt().coerceIn(1, 3)
         }
     }
 
@@ -315,7 +337,9 @@ class DataStoreTasbihPreferences(
             prefs[Keys.TARGET_COUNT_BIG] = safeTarget.toString()
             prefs[Keys.TARGET_COUNT] = TasbihNumberUtils.toSafeIntClamped(safeTarget, 1)
             prefs[Keys.SELECTED_DHIKR] = snapshot.selectedDhikr
-            prefs[Keys.PLAYBACK_SPEED] = snapshot.playbackSpeed.multiplier
+            val normalizedSpeed = PlaybackSpeedConfig.normalize(snapshot.playbackSpeedMultiplier)
+            prefs[Keys.PLAYBACK_SPEED_MULTIPLIER] = normalizedSpeed
+            prefs[Keys.PLAYBACK_SPEED] = normalizedSpeed.roundToInt().coerceIn(1, 3)
             prefs[Keys.CONTINUE_AFTER_TARGET] = snapshot.continueAfterTarget
             prefs[Keys.VIBRATION_ENABLED] = snapshot.isVibrationEnabled
             prefs[Keys.SOUND_ENABLED] = snapshot.isSoundEnabled

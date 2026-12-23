@@ -7,6 +7,9 @@ import com.example.data.local.ExternalDhikrLogEntity
 import com.example.data.local.WirdSessionEntity
 import com.example.data.local.effectiveAddedCountBig
 import java.math.BigInteger
+import java.util.Locale
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlin.math.sqrt
 
 enum class PlaybackSpeed(
@@ -27,6 +30,63 @@ enum class PlaybackSpeed(
     companion object {
         fun fromMultiplier(multiplier: Int): PlaybackSpeed =
             entries.firstOrNull { it.multiplier == multiplier } ?: SPEED_1X
+
+        fun fromMultiplier(multiplier: Float): PlaybackSpeed =
+            fromMultiplier(multiplier.roundToInt().coerceIn(1, 3))
+    }
+}
+
+object PlaybackSpeedConfig {
+    const val BASE_INTERVAL_MS = 1000L
+    const val MIN_MULTIPLIER = 0.5f
+    const val MAX_MULTIPLIER = 3.0f
+    const val DEFAULT_MULTIPLIER = 1.0f
+    const val STEP_MULTIPLIER = 0.1f
+
+    /** Number of intermediate slider stops between 0.5X and 3.0X at 0.1X increments (25 intervals -> 24 steps). */
+    const val SLIDER_STEPS = 24
+
+    val QUICK_PRESETS = listOf(0.5f, 0.7f, 0.8f, 1.0f, 1.5f, 2.0f, 2.5f, 3.0f)
+
+    fun normalize(multiplier: Float): Float {
+        if (!multiplier.isFinite()) return DEFAULT_MULTIPLIER
+        val clamped = multiplier.coerceIn(MIN_MULTIPLIER, MAX_MULTIPLIER)
+        return (clamped * 10f).roundToInt() / 10f
+    }
+
+    /** NewInterval = BaseInterval / SpeedMultiplier */
+    fun intervalMs(multiplier: Float): Long {
+        val safeSpeed = normalize(multiplier)
+        return (BASE_INTERVAL_MS.toDouble() / safeSpeed.toDouble())
+            .roundToLong()
+            .coerceAtLeast(100L)
+    }
+
+    fun formatLabel(multiplier: Float): String =
+        String.format(Locale.US, "%.1fX", normalize(multiplier))
+
+    fun nextCycle(current: Float): Float {
+        val normalized = normalize(current)
+        return QUICK_PRESETS.firstOrNull { it > normalized + 0.01f } ?: QUICK_PRESETS.first()
+    }
+
+    fun stepDown(current: Float): Float =
+        normalize(normalize(current) - STEP_MULTIPLIER)
+
+    fun stepUp(current: Float): Float =
+        normalize(normalize(current) + STEP_MULTIPLIER)
+
+    fun formatIntervalArabic(multiplier: Float): String {
+        val safe = normalize(multiplier)
+        val ms = intervalMs(safe)
+        val secondsText = String.format(Locale.US, "%.2f", ms / 1000.0)
+        return when (safe) {
+            0.5f -> "تسبيحة كل ثانيتين (نصف السرعة الطبيعية)"
+            1.0f -> "تسبيحة كل ثانية (السرعة الطبيعية)"
+            2.0f -> "تسبيحتان في الثانية (ضعف السرعة الطبيعية)"
+            3.0f -> "ثلاث تسبيحات في الثانية (3 أضعاف السرعة)"
+            else -> "تسبيحة كل $secondsText ثانية (${formatLabel(safe)})"
+        }
     }
 }
 
@@ -424,6 +484,7 @@ data class TasbihUiState(
     val selectedDhikrId: Long? = null,
     val isAutoPlaying: Boolean = false,
     val playbackSpeed: PlaybackSpeed = PlaybackSpeed.SPEED_1X,
+    val playbackSpeedMultiplier: Float = PlaybackSpeedConfig.DEFAULT_MULTIPLIER,
     val continueAfterTarget: Boolean = false,
     val isVibrationEnabled: Boolean = true,
     val isSoundEnabled: Boolean = false,

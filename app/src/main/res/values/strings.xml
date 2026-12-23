@@ -155,4 +155,8 @@
     <string name="external_history_note">إجمالي الإضافات الخارجية مستقل عن العداد الرئيسي الحالي.</string>
     <string name="cd_add_external_dhikr">إضافة عدد ذكر تم خارج التطبيق</string>
     <string name="cd_external_history">عرض سجل الإضافات الخارجية</string>
+    <string name="label_auto_play_speed">سرعة التشغيل التلقائي</string>
+    <string name="action_reset_speed">طبيعي (1.0X)</string>
+    <string name="cd_decrease_speed">تقليل سرعة التشغيل التلقائي</string>
+    <string name="cd_increase_speed">زيادة سرعة التشغيل التلقائي</string>
 </resources>

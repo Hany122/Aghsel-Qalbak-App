@@ -155,6 +155,7 @@ class MainActivity : ComponentActivity() {
                             onToggleAutoPlay = viewModel::toggleAutoPlay,
                             onCycleSpeed = viewModel::cyclePlaybackSpeed,
                             onSelectSpeed = viewModel::setPlaybackSpeed,
+                            onSelectSpeedMultiplier = viewModel::setPlaybackSpeedMultiplier,
                             onSelectDhikrItem = viewModel::selectDhikrConfig,
                             onAddCustomDhikr = viewModel::addCustomDhikr,
                             onRequestEditDhikr = viewModel::requestEditDhikr,

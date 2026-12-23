@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Vibration
@@ -99,6 +100,7 @@ import com.example.data.local.effectiveTargetBig
 import com.example.domain.HeartAppearanceDefaults
 import com.example.domain.HeartPosition
 import com.example.domain.PlaybackSpeed
+import com.example.domain.PlaybackSpeedConfig
 import com.example.domain.TasbihSoundOption
 import com.example.domain.TasbihNumberUtils
 import com.example.domain.TasbihPresets
@@ -651,10 +653,11 @@ fun TargetPickerSheet(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsSheet(
     playbackSpeed: PlaybackSpeed,
+    playbackSpeedMultiplier: Float = playbackSpeed.multiplier.toFloat(),
     isVibrationEnabled: Boolean,
     isSoundEnabled: Boolean,
     tasbihSoundOption: TasbihSoundOption = TasbihSoundOption.WATER_DROP_DEFAULT,
@@ -670,6 +673,9 @@ fun SettingsSheet(
     customAudioName: String?,
     ttsAvailable: Boolean,
     onSelectSpeed: (PlaybackSpeed) -> Unit,
+    onSelectSpeedMultiplier: (Float) -> Unit = { multiplier ->
+        onSelectSpeed(PlaybackSpeed.fromMultiplier(multiplier))
+    },
     onToggleVibration: () -> Unit,
     onToggleSound: () -> Unit,
     onSelectTasbihSoundOption: (TasbihSoundOption) -> Unit = {},
@@ -712,65 +718,213 @@ fun SettingsSheet(
                 onDismiss = onDismiss
             )
 
-            // Speed selector section.
+            // Auto-play speed slider section (0.5X .. 3.0X in 0.1X increments + quick presets).
+            val normalizedSpeed = remember(playbackSpeedMultiplier) {
+                PlaybackSpeedConfig.normalize(playbackSpeedMultiplier)
+            }
+            val currentSpeedLabel = remember(normalizedSpeed) {
+                PlaybackSpeedConfig.formatLabel(normalizedSpeed)
+            }
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = ObsidianCard,
                 border = BorderStroke(1.dp, SubtleBorder),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("speed_settings_card")
             ) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Speed, contentDescription = null, tint = ChampagneGold)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.label_speed),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = PearlWhite
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        PlaybackSpeed.entries.forEach { speed ->
-                            val selected = playbackSpeed == speed
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Speed,
+                                contentDescription = null,
+                                tint = ChampagneGold,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.label_auto_play_speed),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = PearlWhite
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = EmeraldDeep,
+                            border = BorderStroke(1.dp, EmeraldBright.copy(alpha = 0.55f))
+                        ) {
+                            Text(
+                                text = currentSpeedLabel,
+                                fontFamily = ReadexProFontFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 18.sp,
+                                color = EmeraldBright,
+                                modifier = Modifier
+                                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                                    .testTag("speed_value_label")
+                            )
+                        }
+                    }
+
+                    Slider(
+                        value = normalizedSpeed,
+                        onValueChange = { rawValue ->
+                            onSelectSpeedMultiplier(PlaybackSpeedConfig.normalize(rawValue))
+                        },
+                        valueRange = PlaybackSpeedConfig.MIN_MULTIPLIER..PlaybackSpeedConfig.MAX_MULTIPLIER,
+                        steps = PlaybackSpeedConfig.SLIDER_STEPS,
+                        colors = SliderDefaults.colors(
+                            thumbColor = ChampagneGold,
+                            activeTrackColor = EmeraldBright,
+                            inactiveTrackColor = DeepIndigo,
+                            activeTickColor = Color.Transparent,
+                            inactiveTickColor = Color.Transparent
+                        ),
+                        modifier = Modifier.testTag("playback_speed_slider")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = PlaybackSpeedConfig.formatLabel(PlaybackSpeedConfig.MIN_MULTIPLIER),
+                            fontFamily = ReadexProFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = SoftMoonGold
+                        )
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
+                                shape = CircleShape,
+                                color = DeepIndigo,
+                                border = BorderStroke(1.dp, SubtleBorder)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        onSelectSpeedMultiplier(PlaybackSpeedConfig.stepDown(normalizedSpeed))
+                                    },
+                                    enabled = normalizedSpeed > PlaybackSpeedConfig.MIN_MULTIPLIER,
+                                    modifier = Modifier.testTag("decrease_speed_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Remove,
+                                        contentDescription = stringResource(R.string.cd_decrease_speed),
+                                        tint = if (normalizedSpeed > PlaybackSpeedConfig.MIN_MULTIPLIER) {
+                                            SoftMoonGold
+                                        } else {
+                                            MutedSilver.copy(alpha = 0.35f)
+                                        },
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    onSelectSpeedMultiplier(PlaybackSpeedConfig.DEFAULT_MULTIPLIER)
+                                },
+                                border = BorderStroke(1.dp, SubtleBorder),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("reset_speed_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.action_reset_speed),
+                                    fontFamily = ReadexProFontFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = SoftMoonGold,
+                                    fontSize = 12.sp
+                                )
+                            }
+
+                            Surface(
+                                shape = CircleShape,
+                                color = DeepIndigo,
+                                border = BorderStroke(1.dp, SubtleBorder)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        onSelectSpeedMultiplier(PlaybackSpeedConfig.stepUp(normalizedSpeed))
+                                    },
+                                    enabled = normalizedSpeed < PlaybackSpeedConfig.MAX_MULTIPLIER,
+                                    modifier = Modifier.testTag("increase_speed_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = stringResource(R.string.cd_increase_speed),
+                                        tint = if (normalizedSpeed < PlaybackSpeedConfig.MAX_MULTIPLIER) {
+                                            SoftMoonGold
+                                        } else {
+                                            MutedSilver.copy(alpha = 0.35f)
+                                        },
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = PlaybackSpeedConfig.formatLabel(PlaybackSpeedConfig.MAX_MULTIPLIER),
+                            fontFamily = ReadexProFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                            color = SoftMoonGold
+                        )
+                    }
+
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PlaybackSpeedConfig.QUICK_PRESETS.forEach { preset ->
+                            val label = PlaybackSpeedConfig.formatLabel(preset)
+                            val selected = kotlin.math.abs(normalizedSpeed - preset) < 0.01f
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
                                 color = if (selected) ChampagneGold else DeepIndigo,
                                 border = BorderStroke(1.dp, if (selected) SoftMoonGold else SubtleBorder),
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("speed_option_${speed.label}")
-                                    .clickable { onSelectSpeed(speed) }
+                                    .heightIn(min = 48.dp)
+                                    .testTag("speed_option_$label")
+                                    .clickable { onSelectSpeedMultiplier(preset) }
                             ) {
                                 Box(
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .padding(vertical = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = speed.label,
+                                        text = label,
                                         fontFamily = ReadexProFontFamily,
                                         fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
                                         color = if (selected) NightVoid else PearlWhite
                                     )
                                 }
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
-                    val speedDescRes = when (playbackSpeed) {
-                        PlaybackSpeed.SPEED_1X -> R.string.speed_1x_desc
-                        PlaybackSpeed.SPEED_2X -> R.string.speed_2x_desc
-                        PlaybackSpeed.SPEED_3X -> R.string.speed_3x_desc
-                    }
+
                     Text(
-                        text = stringResource(speedDescRes),
+                        text = PlaybackSpeedConfig.formatIntervalArabic(normalizedSpeed),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MutedSilver
+                        color = MutedSilver,
+                        modifier = Modifier.testTag("speed_interval_desc")
                     )
                 }
             }

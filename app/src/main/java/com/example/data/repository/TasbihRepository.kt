@@ -17,6 +17,7 @@ import com.example.data.local.effectiveTargetCountBig
 import com.example.domain.HeartAppearanceDefaults
 import com.example.domain.HeartPosition
 import com.example.domain.PlaybackSpeed
+import com.example.domain.PlaybackSpeedConfig
 import com.example.domain.TasbihNumberUtils
 import com.example.domain.TasbihPresets
 import com.example.domain.TasbihSoundOption
@@ -40,6 +41,7 @@ interface TasbihRepository {
     suspend fun saveTarget(targetCount: BigInteger, activeDhikrText: String)
     suspend fun saveSelectedDhikr(dhikr: String, id: Long? = null)
     suspend fun savePlaybackSpeed(speed: PlaybackSpeed)
+    suspend fun savePlaybackSpeedMultiplier(multiplier: Float)
     suspend fun saveContinueAfterTarget(enabled: Boolean)
     suspend fun saveVibrationEnabled(enabled: Boolean)
     suspend fun saveSoundEnabled(enabled: Boolean)
@@ -126,6 +128,10 @@ class DefaultTasbihRepository(
 
     override suspend fun savePlaybackSpeed(speed: PlaybackSpeed) {
         preferences.savePlaybackSpeed(speed)
+    }
+
+    override suspend fun savePlaybackSpeedMultiplier(multiplier: Float) {
+        preferences.savePlaybackSpeedMultiplier(multiplier)
     }
 
     override suspend fun saveContinueAfterTarget(enabled: Boolean) {
@@ -346,6 +352,7 @@ class DefaultTasbihRepository(
                 put("targetCountText", state.targetCount.toString())
                 put("selectedDhikr", state.selectedDhikr)
                 put("playbackSpeed", state.playbackSpeed.multiplier)
+                put("playbackSpeedMultiplier", PlaybackSpeedConfig.normalize(state.playbackSpeedMultiplier).toDouble())
                 put("continueAfterTarget", state.continueAfterTarget)
                 put("isVibrationEnabled", state.isVibrationEnabled)
                 put("isSoundEnabled", state.isSoundEnabled)
@@ -441,7 +448,22 @@ class DefaultTasbihRepository(
                     targetCount = targetBig,
                     selectedDhikr = s.optString("selectedDhikr", TasbihPresets.DEFAULT_DHIKR)
                         .ifBlank { TasbihPresets.DEFAULT_DHIKR },
-                    playbackSpeed = PlaybackSpeed.fromMultiplier(s.optInt("playbackSpeed", 1)),
+                    playbackSpeed = PlaybackSpeed.fromMultiplier(
+                        PlaybackSpeedConfig.normalize(
+                            if (s.has("playbackSpeedMultiplier")) {
+                                s.optDouble("playbackSpeedMultiplier", 1.0).toFloat()
+                            } else {
+                                s.optInt("playbackSpeed", 1).toFloat()
+                            }
+                        )
+                    ),
+                    playbackSpeedMultiplier = PlaybackSpeedConfig.normalize(
+                        if (s.has("playbackSpeedMultiplier")) {
+                            s.optDouble("playbackSpeedMultiplier", 1.0).toFloat()
+                        } else {
+                            s.optInt("playbackSpeed", 1).toFloat()
+                        }
+                    ),
                     continueAfterTarget = s.optBoolean("continueAfterTarget", false),
                     isVibrationEnabled = s.optBoolean("isVibrationEnabled", true),
                     isSoundEnabled = s.optBoolean("isSoundEnabled", false),

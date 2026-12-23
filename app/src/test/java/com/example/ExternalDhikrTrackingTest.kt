@@ -77,6 +77,7 @@ private class FakeExternalPrefs(
         flow.value = flow.value.copy(selectedDhikr = dhikr, selectedDhikrId = id)
     }
     override suspend fun savePlaybackSpeed(speed: PlaybackSpeed) {}
+    override suspend fun savePlaybackSpeedMultiplier(multiplier: Float) {}
     override suspend fun saveContinueAfterTarget(enabled: Boolean) {}
     override suspend fun saveVibrationEnabled(enabled: Boolean) {}
     override suspend fun saveSoundEnabled(enabled: Boolean) {}

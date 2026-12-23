@@ -63,6 +63,7 @@ import com.example.domain.CompletionPhase
 import com.example.domain.HeartPosition
 import com.example.domain.HeartStage
 import com.example.domain.PlaybackSpeed
+import com.example.domain.PlaybackSpeedConfig
 import com.example.domain.StatsPeriod
 import com.example.domain.TasbihNumberUtils
 import com.example.domain.TasbihSoundOption
@@ -106,6 +107,7 @@ fun MainTasbihScreen(
     onToggleAutoPlay: () -> Unit,
     onCycleSpeed: () -> Unit,
     onSelectSpeed: (PlaybackSpeed) -> Unit,
+    onSelectSpeedMultiplier: (Float) -> Unit = {},
     onSelectDhikrItem: (DhikrConfigEntity) -> Unit,
     onAddCustomDhikr: (String, String) -> Boolean,
     onRequestEditDhikr: (DhikrConfigEntity) -> Unit,
@@ -151,6 +153,9 @@ fun MainTasbihScreen(
     modifier: Modifier = Modifier
 ) {
     val heartTapSource = remember { MutableInteractionSource() }
+    val speedLabel = remember(uiState.playbackSpeedMultiplier) {
+        PlaybackSpeedConfig.formatLabel(uiState.playbackSpeedMultiplier)
+    }
     val formattedCurrent = remember(uiState.currentCount) {
         TasbihNumberUtils.formatWithGrouping(uiState.currentCount)
     }
@@ -304,10 +309,12 @@ fun MainTasbihScreen(
                         modifier = Modifier.padding(top = 2.dp)
                     ) {
                         Text(
-                            text = "${stringResource(R.string.label_auto_active)} • ${uiState.playbackSpeed.label}",
-                            fontSize = 11.sp,
+                            text = "${stringResource(R.string.label_auto_active)} • $speedLabel",
+                            fontFamily = ReadexProFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
                             color = EmeraldBright,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                         )
                     }
                 }
@@ -413,74 +420,82 @@ fun MainTasbihScreen(
 
                 Spacer(modifier = Modifier.height(if (isCompactHeight) 4.dp else 8.dp))
 
-                // Compact external dhikr tracking controls (non-intrusive dual glass pills).
+                // Compact external dhikr tracking controls (sleek visual pills preserving 48.dp touch target).
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = GlassOverlay.copy(alpha = (0.48f + daylight * 0.28f).coerceIn(0.48f, 0.78f)),
-                        border = BorderStroke(1.dp, EmeraldBright.copy(alpha = 0.42f)),
+                    Box(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("open_external_add_button")
                             .semantics { contentDescription = "إضافة عدد ذكر تم خارج التطبيق" }
-                            .clickable { onOpenSheet(ActiveSheet.ExternalDhikrAdd) }
+                            .clickable { onOpenSheet(ActiveSheet.ExternalDhikrAdd) },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = GlassOverlay.copy(alpha = (0.48f + daylight * 0.28f).coerceIn(0.48f, 0.78f)),
+                            border = BorderStroke(0.9.dp, EmeraldBright.copy(alpha = 0.45f))
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AddCircleOutline,
-                                contentDescription = null,
-                                tint = EmeraldBright,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.action_add_external_dhikr),
-                                fontFamily = ReadexProFontFamily,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = if (isCompactHeight) 11.sp else 12.sp,
-                                color = PearlWhite,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AddCircleOutline,
+                                    contentDescription = null,
+                                    tint = EmeraldBright,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.action_add_external_dhikr),
+                                    fontFamily = ReadexProFontFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = if (isCompactHeight) 10.sp else 10.5.sp,
+                                    color = PearlWhite,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
 
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = GlassOverlay.copy(alpha = (0.46f + daylight * 0.28f).coerceIn(0.46f, 0.76f)),
-                        border = BorderStroke(1.dp, GlassBorder.copy(alpha = 0.35f + daylight * 0.18f)),
+                    Box(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("open_external_history_button")
                             .semantics { contentDescription = "عرض سجل الإضافات الخارجية" }
-                            .clickable { onOpenSheet(ActiveSheet.ExternalDhikrHistory) }
+                            .clickable { onOpenSheet(ActiveSheet.ExternalDhikrHistory) },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = GlassOverlay.copy(alpha = (0.46f + daylight * 0.28f).coerceIn(0.46f, 0.76f)),
+                            border = BorderStroke(0.9.dp, GlassBorder.copy(alpha = 0.35f + daylight * 0.18f))
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.History,
-                                contentDescription = null,
-                                tint = SoftMoonGold,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.action_external_history),
-                                fontFamily = ReadexProFontFamily,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = if (isCompactHeight) 11.sp else 12.sp,
-                                color = SoftMoonGold,
-                                maxLines = 1
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.History,
+                                    contentDescription = null,
+                                    tint = SoftMoonGold,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.action_external_history),
+                                    fontFamily = ReadexProFontFamily,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = if (isCompactHeight) 10.sp else 10.5.sp,
+                                    color = SoftMoonGold,
+                                    maxLines = 1
+                                )
+                            }
                         }
                     }
                 }
@@ -595,24 +610,37 @@ fun MainTasbihScreen(
 
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = GlassOverlay.copy(alpha = 0.72f),
-                            border = BorderStroke(1.dp, SubtleBorder),
+                            color = NightVoid.copy(alpha = 0.80f),
+                            border = BorderStroke(
+                                1.2.dp,
+                                if (uiState.isAutoPlaying) {
+                                    EmeraldBright.copy(alpha = 0.85f)
+                                } else {
+                                    ChampagneGold.copy(alpha = 0.68f)
+                                }
+                            ),
                             modifier = Modifier
+                                .heightIn(min = 48.dp)
                                 .testTag("speed_cycle_button")
+                                .semantics {
+                                    contentDescription = "سرعة التشغيل التلقائي الحالية $speedLabel"
+                                }
                                 .clickable(onClick = onCycleSpeed)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .widthIn(min = 56.dp)
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    .widthIn(min = 66.dp)
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = uiState.playbackSpeed.label,
+                                    text = speedLabel,
                                     fontFamily = ReadexProFontFamily,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp,
-                                    color = ChampagneGold
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 16.sp,
+                                    color = if (uiState.isAutoPlaying) EmeraldBright else SoftMoonGold,
+                                    maxLines = 1,
+                                    modifier = Modifier.testTag("home_speed_value_label")
                                 )
                             }
                         }
@@ -663,6 +691,7 @@ fun MainTasbihScreen(
         ActiveSheet.Settings -> {
             SettingsSheet(
                 playbackSpeed = uiState.playbackSpeed,
+                playbackSpeedMultiplier = uiState.playbackSpeedMultiplier,
                 isVibrationEnabled = uiState.isVibrationEnabled,
                 isSoundEnabled = uiState.isSoundEnabled,
                 tasbihSoundOption = uiState.tasbihSoundOption,
@@ -678,6 +707,7 @@ fun MainTasbihScreen(
                 customAudioName = uiState.customAudioName,
                 ttsAvailable = uiState.ttsAvailable,
                 onSelectSpeed = onSelectSpeed,
+                onSelectSpeedMultiplier = onSelectSpeedMultiplier,
                 onToggleVibration = onToggleVibration,
                 onToggleSound = onToggleSound,
                 onSelectTasbihSoundOption = onSelectTasbihSoundOption,

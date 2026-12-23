@@ -16,6 +16,7 @@ import com.example.domain.HeartImpactSpot
 import com.example.domain.HeartPosition
 import com.example.domain.HeartSpotDistributor
 import com.example.domain.PlaybackSpeed
+import com.example.domain.PlaybackSpeedConfig
 import com.example.domain.StatsPeriod
 import com.example.domain.TasbihNumberUtils
 import com.example.domain.TasbihSoundOption
@@ -42,6 +43,8 @@ class TasbihViewModel(
     val uiState: StateFlow<TasbihUiState> = _uiState.asStateFlow()
 
     private var autoPlayJob: Job? = null
+    private var autoPlayGeneration = 0L
+    private var persistSpeedJob: Job? = null
     private var hasRecordedCurrentGoalCompletion = false
     private var nextSpotId = 1L
     private var nextExternalEventId = 1L
@@ -81,6 +84,7 @@ class TasbihViewModel(
                     selectedDhikr = saved.selectedDhikr,
                     selectedDhikrId = saved.selectedDhikrId,
                     playbackSpeed = saved.playbackSpeed,
+                    playbackSpeedMultiplier = saved.playbackSpeedMultiplier,
                     continueAfterTarget = saved.continueAfterTarget,
                     isVibrationEnabled = saved.isVibrationEnabled,
                     isSoundEnabled = saved.isSoundEnabled,
@@ -506,13 +510,14 @@ class TasbihViewModel(
         }
 
         autoPlayJob?.cancel()
+        val generation = ++autoPlayGeneration
         _uiState.update { it.copy(isAutoPlaying = true) }
 
         autoPlayJob = viewModelScope.launch {
-            while (isActive) {
-                val interval = _uiState.value.playbackSpeed.intervalMs
+            while (isActive && generation == autoPlayGeneration) {
+                val interval = PlaybackSpeedConfig.intervalMs(_uiState.value.playbackSpeedMultiplier)
                 delay(interval)
-                if (!isActive || !_uiState.value.isAutoPlaying) break
+                if (!isActive || generation != autoPlayGeneration || !_uiState.value.isAutoPlaying) break
 
                 val stateBeforeTick = _uiState.value
                 if (stateBeforeTick.currentCount >= stateBeforeTick.safeTarget &&
@@ -527,6 +532,7 @@ class TasbihViewModel(
     }
 
     fun stopAutoPlay() {
+        autoPlayGeneration++
         autoPlayJob?.cancel()
         autoPlayJob = null
         feedbackPlayer.stopAudio()
@@ -534,13 +540,29 @@ class TasbihViewModel(
     }
 
     fun cyclePlaybackSpeed() {
-        setPlaybackSpeed(_uiState.value.playbackSpeed.next())
+        setPlaybackSpeedMultiplier(PlaybackSpeedConfig.nextCycle(_uiState.value.playbackSpeedMultiplier))
     }
 
     fun setPlaybackSpeed(speed: PlaybackSpeed) {
-        val wasPlaying = _uiState.value.isAutoPlaying
-        _uiState.update { it.copy(playbackSpeed = speed) }
-        viewModelScope.launch { repository.savePlaybackSpeed(speed) }
+        setPlaybackSpeedMultiplier(speed.multiplier.toFloat())
+    }
+
+    fun setPlaybackSpeedMultiplier(multiplier: Float) {
+        val normalized = PlaybackSpeedConfig.normalize(multiplier)
+        val current = _uiState.value
+        if (current.playbackSpeedMultiplier == normalized) return
+
+        val wasPlaying = current.isAutoPlaying
+        _uiState.update {
+            it.copy(
+                playbackSpeed = PlaybackSpeed.fromMultiplier(normalized),
+                playbackSpeedMultiplier = normalized
+            )
+        }
+        persistSpeedJob?.cancel()
+        persistSpeedJob = viewModelScope.launch {
+            repository.savePlaybackSpeedMultiplier(normalized)
+        }
         if (wasPlaying) {
             startAutoPlay()
         }

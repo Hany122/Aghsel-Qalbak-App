@@ -100,7 +100,15 @@ private class InMemoryTasbihRepository(
     }
 
     override suspend fun savePlaybackSpeed(speed: PlaybackSpeed) {
-        stored.value = stored.value.copy(playbackSpeed = speed)
+        savePlaybackSpeedMultiplier(speed.multiplier.toFloat())
+    }
+
+    override suspend fun savePlaybackSpeedMultiplier(multiplier: Float) {
+        val normalized = com.example.domain.PlaybackSpeedConfig.normalize(multiplier)
+        stored.value = stored.value.copy(
+            playbackSpeed = PlaybackSpeed.fromMultiplier(normalized),
+            playbackSpeedMultiplier = normalized
+        )
     }
 
     override suspend fun saveContinueAfterTarget(enabled: Boolean) {
