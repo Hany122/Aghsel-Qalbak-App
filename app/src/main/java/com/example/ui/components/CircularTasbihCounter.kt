@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -69,7 +70,8 @@ fun CircularTasbihCounter(
     accessibilityLabel: String,
     externalAdditionEvent: ExternalAdditionEvent? = null,
     onTap: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    diameter: Dp = 152.dp
 ) {
     val animatedProgress by animateFloatAsState(
         targetValue = progress.coerceIn(0f, 1f),
@@ -124,7 +126,7 @@ fun CircularTasbihCounter(
 
     Box(
         modifier = modifier
-            .size(152.dp)
+            .size(diameter)
             .clip(CircleShape)
             .testTag("circular_counter_button")
             .semantics { contentDescription = accessibilityLabel }
@@ -136,12 +138,13 @@ fun CircularTasbihCounter(
         contentAlignment = Alignment.Center
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokePx = 10.dp.toPx()
-            val inset = strokePx + 6.dp.toPx()
+            val scaleFactor = (size.minDimension / 152.dp.toPx()).coerceIn(0.72f, 1.35f)
+            val strokePx = 10.dp.toPx() * scaleFactor
+            val inset = strokePx + 6.dp.toPx() * scaleFactor
             val arcSize = Size(size.width - inset * 2f, size.height - inset * 2f)
             val topLeft = Offset(inset, inset)
             val center = Offset(size.width / 2f, size.height / 2f)
-            val dialRadius = (size.minDimension / 2f) - inset + 2.dp.toPx()
+            val dialRadius = (size.minDimension / 2f) - inset + 2.dp.toPx() * scaleFactor
 
             // Outer ambient gold/emerald halo.
             drawCircle(
@@ -264,24 +267,25 @@ fun CircularTasbihCounter(
         }
         val formattedCount = remember(displayedCount) { TasbihNumberUtils.formatWithGrouping(displayedCount) }
         val formattedTarget = remember(targetCount) { TasbihNumberUtils.formatWithGrouping(targetCount) }
-        val countFontSize = when {
-            formattedCount.length >= 17 -> 13.sp
-            formattedCount.length >= 13 -> 16.sp
-            formattedCount.length >= 10 -> 19.sp
-            formattedCount.length >= 7 -> 23.sp
-            formattedCount.length >= 5 -> 28.sp
-            else -> 38.sp
-        }
-        val targetFontSize = when {
-            formattedTarget.length >= 17 -> 9.sp
-            formattedTarget.length >= 13 -> 10.sp
-            formattedTarget.length >= 10 -> 11.sp
-            formattedTarget.length >= 7 -> 12.sp
-            else -> 14.sp
-        }
+        val fontScale = (diameter.value / 152f).coerceIn(0.74f, 1.25f)
+        val countFontSize = (when {
+            formattedCount.length >= 17 -> 13f
+            formattedCount.length >= 13 -> 16f
+            formattedCount.length >= 10 -> 19f
+            formattedCount.length >= 7 -> 23f
+            formattedCount.length >= 5 -> 28f
+            else -> 38f
+        } * fontScale).sp
+        val targetFontSize = (when {
+            formattedTarget.length >= 17 -> 9f
+            formattedTarget.length >= 13 -> 10f
+            formattedTarget.length >= 10 -> 11f
+            formattedTarget.length >= 7 -> 12f
+            else -> 14f
+        } * fontScale).sp
 
         Column(
-            modifier = Modifier.size(106.dp),
+            modifier = Modifier.size(diameter * 0.70f),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
