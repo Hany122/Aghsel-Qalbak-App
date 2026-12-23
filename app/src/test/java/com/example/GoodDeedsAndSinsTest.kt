@@ -1,5 +1,6 @@
 package com.example
 
+import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
 import com.example.audio.AudioPlaybackOptions
 import com.example.audio.TasbihFeedbackPlayer
 import com.example.data.local.CustomDhikrEntity
@@ -19,11 +21,14 @@ import com.example.data.local.ExternalDhikrLogEntity
 import com.example.data.local.StoredTasbihState
 import com.example.data.local.WirdSessionEntity
 import com.example.data.repository.TasbihRepository
+import com.example.domain.ActiveSheet
+import com.example.domain.GoalDeedsSummary
 import com.example.domain.GoodDeedsConfig
 import com.example.domain.HeartAppearanceDefaults
 import com.example.domain.HeartPosition
 import com.example.domain.PlaybackSpeed
 import com.example.domain.PlaybackSpeedConfig
+import com.example.domain.SinsCalculationMode
 import com.example.domain.TasbihNumberUtils
 import com.example.domain.TasbihPresets
 import com.example.domain.TasbihSoundOption
@@ -100,12 +105,62 @@ private class DeedsTestFakeRepository(
     override suspend fun saveGoodDeedsAndSins(goodDeedsCount: BigInteger, sinsCount: BigInteger) {
         stored.value = stored.value.copy(
             goodDeedsCount = goodDeedsCount.max(BigInteger.ZERO),
-            sinsCount = sinsCount
+            sinsCount = sinsCount.max(BigInteger.ZERO)
         )
     }
 
     override suspend fun saveSinsCount(sinsCount: BigInteger) {
-        stored.value = stored.value.copy(sinsCount = sinsCount)
+        stored.value = stored.value.copy(sinsCount = sinsCount.max(BigInteger.ZERO))
+    }
+
+    override suspend fun saveSinsCalculationMode(mode: SinsCalculationMode) {
+        stored.value = stored.value.copy(sinsCalculationMode = mode)
+    }
+
+    override suspend fun saveDefinedSinsBalance(
+        initialBalance: BigInteger,
+        remainingBalance: BigInteger
+    ) {
+        stored.value = stored.value.copy(
+            definedSinsInitialBalance = initialBalance.max(BigInteger.ZERO),
+            sinsCount = remainingBalance.max(BigInteger.ZERO)
+        )
+    }
+
+    var failExternalSave: Boolean = false
+
+    override suspend fun saveDeedsStats(
+        goodDeedsCount: BigInteger,
+        sinsCount: BigInteger,
+        openSinsCounter: BigInteger,
+        currentGoalIstighfarCount: BigInteger,
+        totalIstighfarAllGoals: BigInteger,
+        directIstighfarAllGoals: BigInteger,
+        externalIstighfarAllGoals: BigInteger,
+        currentGoalSinsDecreased: BigInteger,
+        totalSinsDecreasedAllGoals: BigInteger
+    ) {
+        stored.value = stored.value.copy(
+            goodDeedsCount = goodDeedsCount.max(BigInteger.ZERO),
+            sinsCount = sinsCount.max(BigInteger.ZERO),
+            openSinsCounter = openSinsCounter,
+            currentGoalIstighfarCount = currentGoalIstighfarCount.max(BigInteger.ZERO),
+            totalIstighfarAllGoals = totalIstighfarAllGoals.max(BigInteger.ZERO),
+            directIstighfarAllGoals = directIstighfarAllGoals.max(BigInteger.ZERO),
+            externalIstighfarAllGoals = externalIstighfarAllGoals.max(BigInteger.ZERO),
+            currentGoalSinsDecreased = currentGoalSinsDecreased.max(BigInteger.ZERO),
+            totalSinsDecreasedAllGoals = totalSinsDecreasedAllGoals.max(BigInteger.ZERO)
+        )
+    }
+
+    override suspend fun archiveGoalAndResetCurrentCount(goalHistoryRaw: String) {
+        stored.value = stored.value.copy(
+            currentCount = BigInteger.ZERO,
+            healingSpotsRaw = "",
+            currentGoalIstighfarCount = BigInteger.ZERO,
+            currentGoalSinsDecreased = BigInteger.ZERO,
+            goalHistoryRaw = goalHistoryRaw
+        )
     }
 
     override suspend fun saveTarget(targetCount: BigInteger, activeDhikrText: String) {
@@ -146,7 +201,12 @@ private class DeedsTestFakeRepository(
     }
 
     override suspend fun resetCurrentCountOnly() {
-        stored.value = stored.value.copy(currentCount = BigInteger.ZERO, healingSpotsRaw = "")
+        stored.value = stored.value.copy(
+            currentCount = BigInteger.ZERO,
+            healingSpotsRaw = "",
+            currentGoalIstighfarCount = BigInteger.ZERO,
+            currentGoalSinsDecreased = BigInteger.ZERO
+        )
     }
 
     override suspend fun recordCompletedWird(dhikrText: String, count: BigInteger, targetCount: BigInteger) {}
@@ -169,7 +229,29 @@ private class DeedsTestFakeRepository(
         healingSpotsRaw: String,
         crossedGoal: Boolean,
         createdAtMillis: Long
-    ): Result<Boolean> = Result.success(true)
+    ): Result<Boolean> {
+        if (failExternalSave) return Result.failure(IllegalStateException("Simulated save failure"))
+        if (externalLogs.value.any { it.operationId == operationId }) return Result.success(false)
+        val entry = ExternalDhikrLogEntity(
+            id = nextId++,
+            operationId = operationId,
+            dhikrText = dhikrText,
+            addedCount = TasbihNumberUtils.toSafeIntClamped(addedCount, 1),
+            addedCountText = addedCount.toString(),
+            previousCountText = previousCount.toString(),
+            newCountText = newCount.toString(),
+            targetCountText = targetCount.toString(),
+            createdAtMillis = createdAtMillis
+        )
+        externalLogs.value = (listOf(entry) + externalLogs.value)
+            .sortedWith(compareByDescending<ExternalDhikrLogEntity> { it.createdAtMillis }.thenByDescending { it.id })
+        stored.value = stored.value.copy(
+            currentCount = newCount,
+            totalLifetimeCount = newLifetimeCount,
+            healingSpotsRaw = healingSpotsRaw
+        )
+        return Result.success(true)
+    }
 
     override suspend fun exportBackupJson(): String {
         val s = stored.value
@@ -181,7 +263,17 @@ private class DeedsTestFakeRepository(
                 put("totalLifetimeCountText", s.totalLifetimeCount.toString())
                 put("selectedDhikr", s.selectedDhikr)
                 put("goodDeedsCountText", s.goodDeedsCount.max(BigInteger.ZERO).toString())
-                put("sinsCountText", s.sinsCount.toString())
+                put("sinsCalculationMode", s.sinsCalculationMode.id)
+                put("definedSinsInitialBalanceText", s.definedSinsInitialBalance.max(BigInteger.ZERO).toString())
+                put("sinsCountText", s.sinsCount.max(BigInteger.ZERO).toString())
+                put("openSinsCounterText", s.openSinsCounter.toString())
+                put("currentGoalIstighfarText", s.currentGoalIstighfarCount.max(BigInteger.ZERO).toString())
+                put("totalIstighfarAllGoalsText", s.totalIstighfarAllGoals.max(BigInteger.ZERO).toString())
+                put("directIstighfarAllGoalsText", s.directIstighfarAllGoals.max(BigInteger.ZERO).toString())
+                put("externalIstighfarAllGoalsText", s.externalIstighfarAllGoals.max(BigInteger.ZERO).toString())
+                put("currentGoalSinsDecreasedText", s.currentGoalSinsDecreased.max(BigInteger.ZERO).toString())
+                put("totalSinsDecreasedAllGoalsText", s.totalSinsDecreasedAllGoals.max(BigInteger.ZERO).toString())
+                put("goalHistoryRaw", s.goalHistoryRaw)
             })
         }.toString()
     }
@@ -189,13 +281,42 @@ private class DeedsTestFakeRepository(
     override suspend fun importBackupJson(jsonString: String): Result<Int> {
         return try {
             val s = JSONObject(jsonString).getJSONObject("state")
+            val goodDeeds = TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("goodDeedsCountText", "0"))
+                ?: BigInteger.ZERO
+            val totalIstighfar = TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("totalIstighfarAllGoalsText", ""))
+                ?: goodDeeds.divide(BigInteger.TEN)
+            val externalIstighfar = TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("externalIstighfarAllGoalsText", ""))
+                ?: BigInteger.ZERO
+            val directIstighfar = TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("directIstighfarAllGoalsText", ""))
+                ?: totalIstighfar.subtract(externalIstighfar).max(BigInteger.ZERO)
             stored.value = stored.value.copy(
                 currentCount = TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("currentCountText", "0")) ?: BigInteger.ZERO,
                 targetCount = TasbihNumberUtils.parsePositiveBigInteger(s.optString("targetCountText", "100")) ?: BigInteger.valueOf(100L),
                 totalLifetimeCount = TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("totalLifetimeCountText", "0")) ?: BigInteger.ZERO,
                 selectedDhikr = s.optString("selectedDhikr", "أستغفر الله"),
-                goodDeedsCount = TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("goodDeedsCountText", "0")) ?: BigInteger.ZERO,
-                sinsCount = TasbihNumberUtils.parseSignedBigInteger(s.optString("sinsCountText", "0")) ?: BigInteger.ZERO
+                goodDeedsCount = goodDeeds,
+                sinsCalculationMode = SinsCalculationMode.fromId(
+                    s.optString("sinsCalculationMode", SinsCalculationMode.DEFINED_BALANCE.id)
+                ),
+                definedSinsInitialBalance = TasbihNumberUtils.parseNonNegativeBigInteger(
+                    s.optString("definedSinsInitialBalanceText", "")
+                ) ?: (TasbihNumberUtils.parseSignedBigInteger(s.optString("sinsCountText", "0")) ?: BigInteger.ZERO)
+                    .max(BigInteger.ZERO),
+                sinsCount = (TasbihNumberUtils.parseSignedBigInteger(s.optString("sinsCountText", "0")) ?: BigInteger.ZERO)
+                    .max(BigInteger.ZERO),
+                openSinsCounter = TasbihNumberUtils.parseSignedBigInteger(
+                    s.optString("openSinsCounterText", "0")
+                ) ?: BigInteger.ZERO,
+                currentGoalIstighfarCount = TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("currentGoalIstighfarText", ""))
+                    ?: BigInteger.ZERO,
+                totalIstighfarAllGoals = totalIstighfar,
+                directIstighfarAllGoals = directIstighfar,
+                externalIstighfarAllGoals = externalIstighfar,
+                currentGoalSinsDecreased = TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("currentGoalSinsDecreasedText", ""))
+                    ?: BigInteger.ZERO,
+                totalSinsDecreasedAllGoals = TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("totalSinsDecreasedAllGoalsText", ""))
+                    ?: BigInteger.ZERO,
+                goalHistoryRaw = s.optString("goalHistoryRaw", "")
             )
             Result.success(1)
         } catch (e: Exception) {
@@ -231,7 +352,7 @@ class GoodDeedsAndSinsLogicTest {
     }
 
     @Test
-    fun singleAndMultipleIstighfarTapsIncrementGoodDeedsBy10AndDecrementSinsBelowZero() = runTest {
+    fun istighfarTapsIncrementGoodDeedsBy10AndFloorSinsAtZero() = runTest {
         val repo = DeedsTestFakeRepository()
         val vm = TasbihViewModel(repo, SilentDeedsFeedback())
         runCurrent()
@@ -243,31 +364,28 @@ class GoodDeedsAndSinsLogicTest {
         assertEquals(BigInteger.ZERO, vm.uiState.value.goodDeedsCount)
         assertEquals(BigInteger.ZERO, vm.uiState.value.sinsCount)
 
-        // Single tap: +10 good deeds, -1 sin (goes negative below 0) and both tick.
+        // When sins start at 0, Istighfar adds +10 good deeds and keeps sins floored at 0 (no decrease tick).
         vm.incrementManual()
         runCurrent()
         assertEquals(BigInteger.valueOf(10L), vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(-1L), vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(10L), vm.uiState.value.currentGoalGoodDeeds)
+        assertEquals(BigInteger.ONE, vm.uiState.value.currentGoalIstighfarCount)
+        assertEquals(BigInteger.ONE, vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.currentGoalSinsDecreased)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.totalSinsDecreasedAllGoals)
         assertEquals(1L, vm.uiState.value.goodDeedsTick)
-        assertEquals(1L, vm.uiState.value.sinsTick)
+        assertEquals(0L, vm.uiState.value.sinsTick)
 
-        // Tap 2 & 3 -> (+20, -2), (+30, -3)
-        vm.incrementManual()
-        runCurrent()
-        assertEquals(BigInteger.valueOf(20L), vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(-2L), vm.uiState.value.sinsCount)
-        vm.incrementManual()
-        runCurrent()
-        assertEquals(BigInteger.valueOf(30L), vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(-3L), vm.uiState.value.sinsCount)
-
-        // Reach 10 total taps -> +100 good deeds, -10 sins
-        repeat(7) { vm.incrementManual() }
+        repeat(9) { vm.incrementManual() }
         runCurrent()
         assertEquals(BigInteger.valueOf(100L), vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(-10L), vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.currentGoalGoodDeeds)
+        assertEquals(BigInteger.TEN, vm.uiState.value.currentGoalIstighfarCount)
+        assertEquals(BigInteger.TEN, vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.sinsCount)
         assertEquals(10L, vm.uiState.value.goodDeedsTick)
-        assertEquals(10L, vm.uiState.value.sinsTick)
+        assertEquals(0L, vm.uiState.value.sinsTick)
     }
 
     @Test
@@ -289,7 +407,7 @@ class GoodDeedsAndSinsLogicTest {
         runCurrent()
         assertEquals(BigInteger.valueOf(1000L), vm.uiState.value.sinsCount)
 
-        // Set symbolic starting sins balance to 3 and tap Istighfar 5 times.
+        // Set balance to 3 and tap Istighfar 5 times -> stops at 0 with 3 actual decreases.
         assertTrue(vm.setSymbolicSinsBalance("3"))
         runCurrent()
         assertEquals(BigInteger.valueOf(3L), vm.uiState.value.sinsCount)
@@ -302,26 +420,27 @@ class GoodDeedsAndSinsLogicTest {
         runCurrent()
         assertEquals(BigInteger.valueOf(10L), vm.uiState.value.goodDeedsCount)
         assertEquals(BigInteger.valueOf(2L), vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.ONE, vm.uiState.value.currentGoalSinsDecreased)
+        assertEquals(BigInteger.ONE, vm.uiState.value.totalSinsDecreasedAllGoals)
         assertEquals(1L, vm.uiState.value.sinsTick)
 
         vm.incrementManual()
-        runCurrent()
-        assertEquals(BigInteger.valueOf(20L), vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.ONE, vm.uiState.value.sinsCount)
-        assertEquals(2L, vm.uiState.value.sinsTick)
-
         vm.incrementManual()
         runCurrent()
         assertEquals(BigInteger.valueOf(30L), vm.uiState.value.goodDeedsCount)
         assertEquals(BigInteger.ZERO, vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(3L), vm.uiState.value.currentGoalSinsDecreased)
+        assertEquals(BigInteger.valueOf(3L), vm.uiState.value.totalSinsDecreasedAllGoals)
         assertEquals(3L, vm.uiState.value.sinsTick)
 
-        // Further taps continue into negative values (-1, -2) and keep pulsing sinsTick.
+        // Extra taps at zero NEVER drop sins below 0 or increment decrease counters/tick.
         repeat(2) { vm.incrementManual() }
         runCurrent()
         assertEquals(BigInteger.valueOf(50L), vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(-2L), vm.uiState.value.sinsCount)
-        assertEquals(5L, vm.uiState.value.sinsTick)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(3L), vm.uiState.value.currentGoalSinsDecreased)
+        assertEquals(BigInteger.valueOf(3L), vm.uiState.value.totalSinsDecreasedAllGoals)
+        assertEquals(3L, vm.uiState.value.sinsTick)
         assertEquals(5L, vm.uiState.value.goodDeedsTick)
     }
 
@@ -330,7 +449,8 @@ class GoodDeedsAndSinsLogicTest {
         val repo = DeedsTestFakeRepository(
             StoredTasbihState(
                 goodDeedsCount = BigInteger.valueOf(40L),
-                sinsCount = BigInteger.valueOf(12L)
+                sinsCount = BigInteger.valueOf(12L),
+                totalIstighfarAllGoals = BigInteger.valueOf(4L)
             )
         )
         val vm = TasbihViewModel(repo, SilentDeedsFeedback())
@@ -346,6 +466,8 @@ class GoodDeedsAndSinsLogicTest {
         assertEquals(BigInteger.valueOf(5L), vm.uiState.value.currentCount)
         assertEquals(BigInteger.valueOf(40L), vm.uiState.value.goodDeedsCount)
         assertEquals(BigInteger.valueOf(12L), vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.currentGoalIstighfarCount)
+        assertEquals(BigInteger.valueOf(4L), vm.uiState.value.totalIstighfarAllGoals)
         assertEquals(0L, vm.uiState.value.goodDeedsTick)
         assertEquals(0L, vm.uiState.value.sinsTick)
     }
@@ -370,6 +492,8 @@ class GoodDeedsAndSinsLogicTest {
         assertEquals(BigInteger.valueOf(2L), vm.uiState.value.currentCount)
         assertEquals(BigInteger.valueOf(20L), vm.uiState.value.goodDeedsCount)
         assertEquals(BigInteger.valueOf(8L), vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(2L), vm.uiState.value.currentGoalIstighfarCount)
+        assertEquals(BigInteger.valueOf(2L), vm.uiState.value.currentGoalSinsDecreased)
 
         // Live switch to 2.0X -> 3 ticks in 1500ms
         vm.setPlaybackSpeedMultiplier(2.0f)
@@ -379,6 +503,8 @@ class GoodDeedsAndSinsLogicTest {
         assertEquals(BigInteger.valueOf(5L), vm.uiState.value.currentCount)
         assertEquals(BigInteger.valueOf(50L), vm.uiState.value.goodDeedsCount)
         assertEquals(BigInteger.valueOf(5L), vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(5L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(5L), vm.uiState.value.totalSinsDecreasedAllGoals)
         assertEquals(5L, vm.uiState.value.goodDeedsTick)
         assertEquals(5L, vm.uiState.value.sinsTick)
 
@@ -387,74 +513,464 @@ class GoodDeedsAndSinsLogicTest {
     }
 
     @Test
-    fun persistenceBackupRoundTripAndIndependenceFromTargetOrResetWork() = runTest {
+    fun perGoalAndCumulativeStatsArchiveCleanlyAndStayIndependentOfTargetEdits() = runTest {
         val repo = DeedsTestFakeRepository(
-            StoredTasbihState(sinsCount = BigInteger.valueOf(50L))
+            StoredTasbihState(sinsCount = BigInteger.valueOf(5L))
         )
         val vm = TasbihViewModel(repo, SilentDeedsFeedback())
         runCurrent()
 
         val istighfar = vm.uiState.value.dhikrItems.first { it.text == "أستغفر الله" }
         vm.selectDhikrConfig(istighfar)
-        vm.selectTarget(3)
-        repeat(3) { vm.incrementManual() }
-        runCurrent()
+        vm.selectTarget(1000)
 
-        // Reaching target does NOT reset good deeds or sins.
-        assertEquals(BigInteger.valueOf(30L), vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(47L), vm.uiState.value.sinsCount)
-
-        // Start new wird -> current count resets, deeds/sins remain intact.
-        vm.onCelebrationFinished()
+        // Goal 1: 200 Istighfar -> current goal 2000, cumulative 2000, sins balance 0, decreased 5.
+        repeat(200) { vm.incrementManual() }
         runCurrent()
+        assertEquals(BigInteger.valueOf(200L), vm.uiState.value.currentGoalIstighfarCount)
+        assertEquals(BigInteger.valueOf(2000L), vm.uiState.value.currentGoalGoodDeeds)
+        assertEquals(BigInteger.valueOf(2000L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(200L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(5L), vm.uiState.value.currentGoalSinsDecreased)
+        assertEquals(BigInteger.valueOf(5L), vm.uiState.value.totalSinsDecreasedAllGoals)
+
+        // Changing target 1000 -> 2000 must NOT reset, double, or recalculate stats.
+        vm.selectTarget(2000)
+        runCurrent()
+        assertEquals(BigInteger.valueOf(200L), vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(2000L), vm.uiState.value.currentGoalGoodDeeds)
+        assertEquals(BigInteger.valueOf(2000L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(200L), vm.uiState.value.totalIstighfarAllGoals)
+        assertTrue(vm.uiState.value.goalHistory.isEmpty())
+
+        // Start a new wird -> archives Goal 1 summary, resets per-goal counters, preserves cumulative.
         vm.startNewWird()
         runCurrent()
         assertEquals(BigInteger.ZERO, vm.uiState.value.currentCount)
-        assertEquals(BigInteger.valueOf(30L), vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(47L), vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.currentGoalIstighfarCount)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.currentGoalGoodDeeds)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.currentGoalSinsDecreased)
+        assertEquals(BigInteger.valueOf(2000L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(200L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(5L), vm.uiState.value.totalSinsDecreasedAllGoals)
+        assertEquals(1, vm.uiState.value.goalHistory.size)
+        val firstArchive = vm.uiState.value.goalHistory.first()
+        assertEquals(BigInteger.valueOf(2000L), firstArchive.targetCountBig)
+        assertEquals(BigInteger.valueOf(200L), firstArchive.istighfarCountBig)
+        assertEquals(BigInteger.valueOf(2000L), firstArchive.goodDeedsBig)
+        assertEquals(BigInteger.valueOf(5L), firstArchive.sinsDecreasedBig)
 
-        // Change target & reset counter -> deeds/sins remain intact.
+        // Goal 2: target 500, add 50 Istighfar with sins balance = 2 -> balance 0, current decreases 2, total 7.
         vm.selectTarget(500)
-        vm.incrementManual()
+        assertTrue(vm.setSymbolicSinsBalance("2"))
+        runCurrent()
+        repeat(50) { vm.incrementManual() }
+        runCurrent()
+        assertEquals(BigInteger.valueOf(50L), vm.uiState.value.currentGoalIstighfarCount)
+        assertEquals(BigInteger.valueOf(500L), vm.uiState.value.currentGoalGoodDeeds)
+        assertEquals(BigInteger.valueOf(2500L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(250L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(2L), vm.uiState.value.currentGoalSinsDecreased)
+        assertEquals(BigInteger.valueOf(7L), vm.uiState.value.totalSinsDecreasedAllGoals)
+
+        // Resetting counter also archives Goal 2 and preserves all cumulative totals.
+        vm.confirmResetCounter()
+        runCurrent()
+        assertEquals(2, vm.uiState.value.goalHistory.size)
+        assertEquals(BigInteger.valueOf(500L), vm.uiState.value.goalHistory.first().goodDeedsBig)
+        assertEquals(BigInteger.valueOf(2L), vm.uiState.value.goalHistory.first().sinsDecreasedBig)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.currentGoalGoodDeeds)
+        assertEquals(BigInteger.valueOf(2500L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(250L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(7L), vm.uiState.value.totalSinsDecreasedAllGoals)
+    }
+
+    @Test
+    fun persistenceBackupRoundTripAndLegacyMigrationClampNegativeSinsToZero() = runTest {
+        val repo = DeedsTestFakeRepository(
+            StoredTasbihState(
+                sinsCount = BigInteger.valueOf(-7L),
+                goodDeedsCount = BigInteger.valueOf(150L),
+                totalIstighfarAllGoals = BigInteger.valueOf(15L)
+            )
+        )
+        val vm = TasbihViewModel(repo, SilentDeedsFeedback())
+        runCurrent()
+
+        // Legacy negative sins balance is safely clamped to 0 on restore.
+        assertEquals(BigInteger.ZERO, vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(150L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(15L), vm.uiState.value.totalIstighfarAllGoals)
+
+        // Legacy backup JSON without totalIstighfarAllGoals and with negative sinsCount migrates cleanly.
+        val legacyJson = JSONObject().apply {
+            put("version", 1)
+            put("state", JSONObject().apply {
+                put("currentCountText", "20")
+                put("targetCountText", "100")
+                put("totalLifetimeCountText", "20")
+                put("selectedDhikr", "أستغفر الله")
+                put("goodDeedsCountText", "200")
+                put("sinsCountText", "-12")
+            })
+        }.toString()
+        vm.restoreBackupJson(legacyJson, "ok", "err")
+        runCurrent()
+        assertEquals(BigInteger.ZERO, vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(200L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(20L), vm.uiState.value.totalIstighfarAllGoals)
+
+        // Round-trip full backup including goal history and sins decrease stats.
+        assertTrue(vm.setSymbolicSinsBalance("10"))
+        runCurrent()
+        repeat(4) { vm.incrementManual() }
         runCurrent()
         vm.confirmResetCounter()
         runCurrent()
-        assertEquals(BigInteger.ZERO, vm.uiState.value.currentCount)
-        assertEquals(BigInteger.valueOf(40L), vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(46L), vm.uiState.value.sinsCount)
 
-        // Simulate closing and reopening app -> persisted exact negative value restored!
+        val exported = vm.buildBackupJson()
+        val freshRepo = DeedsTestFakeRepository()
+        val freshVm = TasbihViewModel(freshRepo, SilentDeedsFeedback())
+        runCurrent()
+        freshVm.restoreBackupJson(exported, "ok", "err")
+        runCurrent()
+
+        assertEquals(BigInteger.valueOf(240L), freshVm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(24L), freshVm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(6L), freshVm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(4L), freshVm.uiState.value.totalSinsDecreasedAllGoals)
+        assertEquals(1, freshVm.uiState.value.goalHistory.size)
+        assertEquals(BigInteger.valueOf(4L), freshVm.uiState.value.goalHistory.first().sinsDecreasedBig)
+    }
+
+    @Test
+    fun mandatoryDirectPlusExternalIstighfarScenarioPersistsWithoutDoubleCounting() = runTest {
+        val repo = DeedsTestFakeRepository(
+            StoredTasbihState(sinsCount = BigInteger.valueOf(200L))
+        )
+        val vm = TasbihViewModel(repo, SilentDeedsFeedback())
+        runCurrent()
+
+        val istighfar = vm.uiState.value.dhikrItems.first { it.text == "أستغفر الله" }
+        vm.selectDhikrConfig(istighfar)
+        vm.selectTarget(1000)
+        runCurrent()
+
+        // 1) 100 direct Istighfar taps.
+        repeat(100) { vm.incrementManual() }
+        runCurrent()
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.currentGoalIstighfarCount)
+        assertEquals(BigInteger.valueOf(1000L), vm.uiState.value.currentGoalGoodDeeds)
+        assertEquals(BigInteger.valueOf(1000L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.directIstighfarAllGoals)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.externalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.currentGoalSinsDecreased)
+
+        // 2) Add 50 external Istighfar.
+        assertTrue(vm.addExternalDhikrCount("50", operationId = "op-ext-50", timestampMillis = 1_797_700_000_000L))
+        runCurrent()
+        assertEquals(BigInteger.valueOf(150L), vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(150L), vm.uiState.value.currentGoalIstighfarCount)
+        assertEquals(BigInteger.valueOf(1500L), vm.uiState.value.currentGoalGoodDeeds)
+        assertEquals(BigInteger.valueOf(1500L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.directIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(50L), vm.uiState.value.externalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(50L), vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(150L), vm.uiState.value.currentGoalSinsDecreased)
+
+        // Duplicate operation ID must NEVER double-count.
+        assertFalse(vm.addExternalDhikrCount("50", operationId = "op-ext-50", timestampMillis = 1_797_700_000_000L))
+        runCurrent()
+        assertEquals(BigInteger.valueOf(150L), vm.uiState.value.currentGoalIstighfarCount)
+        assertEquals(BigInteger.valueOf(1500L), vm.uiState.value.goodDeedsCount)
+
+        // 3) Add 25 more external Istighfar -> total 175 istighfar, 1,750 good deeds, 175 sins units decreased.
+        assertTrue(vm.addExternalDhikrCount("25", operationId = "op-ext-25", timestampMillis = 1_797_800_000_000L))
+        runCurrent()
+        assertEquals(BigInteger.valueOf(175L), vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(175L), vm.uiState.value.currentGoalIstighfarCount)
+        assertEquals(BigInteger.valueOf(1750L), vm.uiState.value.currentGoalGoodDeeds)
+        assertEquals(BigInteger.valueOf(1750L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(175L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.directIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(75L), vm.uiState.value.externalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(25L), vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(175L), vm.uiState.value.currentGoalSinsDecreased)
+        assertEquals(BigInteger.valueOf(175L), vm.uiState.value.totalSinsDecreasedAllGoals)
+        assertEquals(2, vm.uiState.value.externalDhikrLogs.size)
+        assertEquals(BigInteger.valueOf(75L), vm.uiState.value.externalTotalCount)
+
+        // 4) Close and reopen app -> all numbers & logs stay exact with zero double counting.
         val reopened = TasbihViewModel(repo, SilentDeedsFeedback())
         runCurrent()
-        assertEquals(BigInteger.valueOf(40L), reopened.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(46L), reopened.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(175L), reopened.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(175L), reopened.uiState.value.currentGoalIstighfarCount)
+        assertEquals(BigInteger.valueOf(1750L), reopened.uiState.value.currentGoalGoodDeeds)
+        assertEquals(BigInteger.valueOf(1750L), reopened.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(100L), reopened.uiState.value.directIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(75L), reopened.uiState.value.externalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(25L), reopened.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(175L), reopened.uiState.value.currentGoalSinsDecreased)
+        assertEquals(BigInteger.valueOf(175L), reopened.uiState.value.totalSinsDecreasedAllGoals)
+        assertEquals(listOf("op-ext-25", "op-ext-50"), reopened.uiState.value.externalDhikrLogs.map { it.operationId })
 
-        // Drive sins negative via Istighfar and verify persistence + backup JSON round-trip.
-        assertTrue(reopened.setSymbolicSinsBalance("1"))
+        // Opening external history must NOT mutate counters.
+        reopened.openSheet(ActiveSheet.ExternalDhikrHistory)
         runCurrent()
-        repeat(5) { reopened.incrementManual() }
-        runCurrent()
-        assertEquals(BigInteger.valueOf(90L), reopened.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(-4L), reopened.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(175L), reopened.uiState.value.currentGoalIstighfarCount)
+        assertEquals(BigInteger.valueOf(1750L), reopened.uiState.value.goodDeedsCount)
 
-        val reopenedNegative = TasbihViewModel(repo, SilentDeedsFeedback())
+        // 5) Failed external save must NOT mutate deeds, sins, or source totals.
+        repo.failExternalSave = true
+        reopened.addExternalDhikrCount("30", operationId = "op-fail")
         runCurrent()
-        assertEquals(BigInteger.valueOf(-4L), reopenedNegative.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(175L), reopened.uiState.value.currentGoalIstighfarCount)
+        assertEquals(BigInteger.valueOf(1750L), reopened.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(25L), reopened.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(75L), reopened.uiState.value.externalIstighfarAllGoals)
+        repo.failExternalSave = false
 
-        val backupJson = reopenedNegative.buildBackupJson()
-        assertTrue(reopenedNegative.setSymbolicSinsBalance("0"))
+        // 6) External addition larger than remaining sins (25) floors sins at 0 and records only 25 decreased units.
+        assertTrue(reopened.addExternalDhikrCount("100", operationId = "op-ext-100", timestampMillis = 1_797_900_000_000L))
         runCurrent()
-        assertEquals(BigInteger.ZERO, reopenedNegative.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(275L), reopened.uiState.value.currentGoalIstighfarCount)
+        assertEquals(BigInteger.valueOf(2750L), reopened.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(175L), reopened.uiState.value.externalIstighfarAllGoals)
+        assertEquals(BigInteger.ZERO, reopened.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(200L), reopened.uiState.value.currentGoalSinsDecreased)
+        assertEquals(BigInteger.valueOf(200L), reopened.uiState.value.totalSinsDecreasedAllGoals)
 
-        reopenedNegative.restoreBackupJson(backupJson, "ok", "err")
+        // 7) Non-Istighfar external addition updates counter ONLY, not good deeds/sins/istighfar totals.
+        val subhanAllah = reopened.uiState.value.dhikrItems.first { it.text == "سبحان الله" }
+        reopened.selectDhikrConfig(subhanAllah)
         runCurrent()
-        assertEquals(BigInteger.valueOf(90L), reopenedNegative.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(-4L), reopenedNegative.uiState.value.sinsCount)
+        assertTrue(reopened.addExternalDhikrCount("40", operationId = "op-ext-subhan"))
+        runCurrent()
+        assertEquals(BigInteger.valueOf(275L), reopened.uiState.value.currentGoalIstighfarCount)
+        assertEquals(BigInteger.valueOf(2750L), reopened.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(175L), reopened.uiState.value.externalIstighfarAllGoals)
+    }
 
-        // Verify signed parser handles Arabic-Indic negative and grouped numbers cleanly.
-        assertEquals(BigInteger.valueOf(-1234L), TasbihNumberUtils.parseSignedBigInteger("-1,234"))
-        assertEquals(BigInteger.valueOf(-1234L), TasbihNumberUtils.parseSignedBigInteger("−١٬٢٣٤"))
-        assertEquals("-1,234", TasbihNumberUtils.formatWithGrouping(BigInteger.valueOf(-1234L)))
+    @Test
+    fun autoPlayAndExternalAdditionCombinedNeverDoubleCount() = runTest {
+        val repo = DeedsTestFakeRepository(
+            StoredTasbihState(sinsCount = BigInteger.valueOf(100L))
+        )
+        val vm = TasbihViewModel(repo, SilentDeedsFeedback())
+        runCurrent()
+
+        val istighfar = vm.uiState.value.dhikrItems.first { it.text == "أستغفر الله" }
+        vm.selectDhikrConfig(istighfar)
+        vm.selectTarget(1000)
+        vm.startAutoPlay()
+        runCurrent()
+
+        advanceTimeBy(3000L) // 3 ticks at 1.0X
+        runCurrent()
+        assertTrue(vm.addExternalDhikrCount("20", operationId = "op-auto-ext"))
+        runCurrent()
+        advanceTimeBy(2000L) // 2 more ticks at 1.0X
+        runCurrent()
+        vm.stopAutoPlay()
+        runCurrent()
+
+        assertEquals(BigInteger.valueOf(25L), vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(25L), vm.uiState.value.currentGoalIstighfarCount)
+        assertEquals(BigInteger.valueOf(250L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(5L), vm.uiState.value.directIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(20L), vm.uiState.value.externalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(75L), vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(25L), vm.uiState.value.totalSinsDecreasedAllGoals)
+    }
+
+    @Test
+    fun mandatory100Manual50AutoPlay25ExternalScenarioAndDeduplication() = runTest {
+        val repo = DeedsTestFakeRepository(
+            StoredTasbihState(
+                sinsCalculationMode = SinsCalculationMode.DEFINED_BALANCE,
+                definedSinsInitialBalance = BigInteger.valueOf(300L),
+                sinsCount = BigInteger.valueOf(300L)
+            )
+        )
+        val vm = TasbihViewModel(repo, SilentDeedsFeedback())
+        runCurrent()
+
+        val istighfar = vm.uiState.value.dhikrItems.first { it.text == "أستغفر الله" }
+        vm.selectDhikrConfig(istighfar)
+        vm.selectTarget(1000)
+
+        // 100 manual taps (including one duplicate operationId guard check).
+        vm.incrementManual(operationId = "manual-dup-1")
+        vm.incrementManual(operationId = "manual-dup-1") // must be ignored
+        repeat(99) { vm.incrementManual() }
+        runCurrent()
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(1000L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(200L), vm.uiState.value.sinsCount)
+
+        // 50 auto-play ticks at 1.0X.
+        vm.startAutoPlay()
+        runCurrent()
+        advanceTimeBy(50_000L)
+        runCurrent()
+        vm.stopAutoPlay()
+        runCurrent()
+        assertEquals(BigInteger.valueOf(150L), vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(1500L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(150L), vm.uiState.value.sinsCount)
+
+        // 25 confirmed external additions.
+        assertTrue(vm.addExternalDhikrCount("25", operationId = "ext-25"))
+        runCurrent()
+        assertFalse(vm.addExternalDhikrCount("25", operationId = "ext-25"))
+        runCurrent()
+
+        // Totals: 175 istighfar, 1,750 points, 125 sins remaining (300 - 175).
+        assertEquals(BigInteger.valueOf(175L), vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(175L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(150L), vm.uiState.value.directIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(25L), vm.uiState.value.externalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(1750L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(125L), vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(125L), vm.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(175L), vm.uiState.value.totalSinsDecreasedAllGoals)
+
+        // Opening external history multiple times never mutates counters.
+        repeat(3) {
+            vm.openSheet(ActiveSheet.ExternalDhikrHistory)
+            vm.closeSheet()
+            runCurrent()
+        }
+        assertEquals(BigInteger.valueOf(175L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(1750L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(125L), vm.uiState.value.sinsCount)
+    }
+
+    @Test
+    fun definedBalance100With120IstighfarStopsAtZeroNotNegative20() = runTest {
+        val repo = DeedsTestFakeRepository()
+        val vm = TasbihViewModel(repo, SilentDeedsFeedback())
+        runCurrent()
+
+        vm.setSinsCalculationMode(SinsCalculationMode.DEFINED_BALANCE)
+        assertTrue(vm.setSymbolicSinsBalance("100"))
+        vm.selectTarget(1000)
+        runCurrent()
+
+        repeat(120) { vm.incrementManual() }
+        runCurrent()
+
+        assertEquals(BigInteger.valueOf(120L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(1200L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.definedSinsInitialBalance)
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.totalSinsDecreasedAllGoals)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.openSinsCounter)
+    }
+
+    @Test
+    fun openDecrementStartsAtZeroAndReachesNegative100After100Istighfar() = runTest {
+        val repo = DeedsTestFakeRepository()
+        val vm = TasbihViewModel(repo, SilentDeedsFeedback())
+        runCurrent()
+
+        vm.setSinsCalculationMode(SinsCalculationMode.OPEN_DECREMENT)
+        vm.selectTarget(1000)
+        runCurrent()
+
+        assertEquals(BigInteger.ZERO, vm.uiState.value.openSinsCounter)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.displayedSinsValue)
+
+        repeat(100) { vm.incrementManual() }
+        runCurrent()
+
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(1000L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-100L), vm.uiState.value.openSinsCounter)
+        assertEquals(BigInteger.valueOf(-100L), vm.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.totalSinsDecreasedAllGoals)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.sinsCount)
+    }
+
+    @Test
+    fun switchingModesPreservesIndependentValuesNeverRecountsAndPersistsAcrossRestart() = runTest {
+        val repo = DeedsTestFakeRepository()
+        val vm = TasbihViewModel(repo, SilentDeedsFeedback())
+        runCurrent()
+
+        vm.selectTarget(1000)
+        // Start in Defined Balance mode with initial balance 100, do 30 istighfars -> 70 remaining.
+        assertTrue(vm.setSymbolicSinsBalance("100"))
+        repeat(30) { vm.incrementManual() }
+        runCurrent()
+        assertEquals(BigInteger.valueOf(70L), vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(70L), vm.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.openSinsCounter)
+        assertEquals(BigInteger.valueOf(300L), vm.uiState.value.goodDeedsCount)
+
+        // Switch to Open Decrement: old 30 istighfars are NOT re-applied, open counter stays 0, defined stays 70!
+        vm.setSinsCalculationMode(SinsCalculationMode.OPEN_DECREMENT)
+        runCurrent()
+        assertEquals(BigInteger.ZERO, vm.uiState.value.openSinsCounter)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(70L), vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(300L), vm.uiState.value.goodDeedsCount)
+
+        // Do 12 more istighfars (10 manual + 2 external) in Open Decrement -> open becomes -12, defined stays 70.
+        repeat(10) { vm.incrementManual() }
+        assertTrue(vm.addExternalDhikrCount("2", operationId = "open-ext-2"))
+        runCurrent()
+        assertEquals(BigInteger.valueOf(-12L), vm.uiState.value.openSinsCounter)
+        assertEquals(BigInteger.valueOf(-12L), vm.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(70L), vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(420L), vm.uiState.value.goodDeedsCount)
+
+        // Change target: neither mode nor deeds change.
+        vm.selectTarget(5000)
+        runCurrent()
+        assertEquals(BigInteger.valueOf(-12L), vm.uiState.value.openSinsCounter)
+        assertEquals(BigInteger.valueOf(70L), vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(420L), vm.uiState.value.goodDeedsCount)
+
+        // Simulate app restart while in OPEN_DECREMENT mode.
+        val restartedOpen = TasbihViewModel(repo, SilentDeedsFeedback())
+        runCurrent()
+        assertEquals(SinsCalculationMode.OPEN_DECREMENT, restartedOpen.uiState.value.sinsCalculationMode)
+        assertEquals(BigInteger.valueOf(-12L), restartedOpen.uiState.value.openSinsCounter)
+        assertEquals(BigInteger.valueOf(-12L), restartedOpen.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(70L), restartedOpen.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(100L), restartedOpen.uiState.value.definedSinsInitialBalance)
+        assertEquals(BigInteger.valueOf(420L), restartedOpen.uiState.value.goodDeedsCount)
+
+        // Switch back to DEFINED_BALANCE: preserved 70 returns, open stays -12!
+        restartedOpen.setSinsCalculationMode(SinsCalculationMode.DEFINED_BALANCE)
+        runCurrent()
+        assertEquals(BigInteger.valueOf(70L), restartedOpen.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(-12L), restartedOpen.uiState.value.openSinsCounter)
+
+        // Backup round-trip preserves both modes & negative open counter.
+        val exported = restartedOpen.buildBackupJson()
+        val freshRepo = DeedsTestFakeRepository()
+        val freshVm = TasbihViewModel(freshRepo, SilentDeedsFeedback())
+        runCurrent()
+        freshVm.restoreBackupJson(exported, "ok", "err")
+        runCurrent()
+        assertEquals(SinsCalculationMode.DEFINED_BALANCE, freshVm.uiState.value.sinsCalculationMode)
+        assertEquals(BigInteger.valueOf(100L), freshVm.uiState.value.definedSinsInitialBalance)
+        assertEquals(BigInteger.valueOf(70L), freshVm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(-12L), freshVm.uiState.value.openSinsCounter)
+
+        // openSinsSettings() opens Settings sheet and bumps scroll trigger.
+        val prevTrigger = freshVm.uiState.value.settingsScrollToSinsTrigger
+        freshVm.openSinsSettings()
+        runCurrent()
+        assertEquals(ActiveSheet.Settings, freshVm.uiState.value.activeSheet)
+        assertTrue(freshVm.uiState.value.settingsScrollToSinsTrigger > prevTrigger)
     }
 }
 
@@ -468,7 +984,20 @@ class GoodDeedsAndSinsUiTest {
 
     private fun renderHome(
         goodDeeds: BigInteger = BigInteger.valueOf(1100L),
-        sins: BigInteger = BigInteger.valueOf(86L)
+        sins: BigInteger = BigInteger.valueOf(86L),
+        sinsCalculationMode: SinsCalculationMode = SinsCalculationMode.DEFINED_BALANCE,
+        openSinsCounter: BigInteger = BigInteger.ZERO,
+        activeSheet: ActiveSheet? = null,
+        currentGoalIstighfar: BigInteger = BigInteger.valueOf(110L),
+        totalIstighfar: BigInteger = BigInteger.valueOf(110L),
+        directIstighfar: BigInteger = BigInteger.valueOf(110L),
+        externalIstighfar: BigInteger = BigInteger.ZERO,
+        currentGoalSinsDecreased: BigInteger = BigInteger.valueOf(14L),
+        totalSinsDecreased: BigInteger = BigInteger.valueOf(14L),
+        goalHistory: List<GoalDeedsSummary> = emptyList(),
+        onOpenSheet: (ActiveSheet) -> Unit = {},
+        onOpenSinsSettings: () -> Unit = {},
+        onCloseSheet: () -> Unit = {}
     ) {
         composeRule.setContent {
             WashHeartTheme(forceRtl = true) {
@@ -477,7 +1006,17 @@ class GoodDeedsAndSinsUiTest {
                         currentCount = BigInteger.valueOf(1100L),
                         targetCount = BigInteger.valueOf(12000L),
                         goodDeedsCount = goodDeeds,
-                        sinsCount = sins
+                        sinsCalculationMode = sinsCalculationMode,
+                        sinsCount = sins,
+                        openSinsCounter = openSinsCounter,
+                        currentGoalIstighfarCount = currentGoalIstighfar,
+                        totalIstighfarAllGoals = totalIstighfar,
+                        directIstighfarAllGoals = directIstighfar,
+                        externalIstighfarAllGoals = externalIstighfar,
+                        currentGoalSinsDecreased = currentGoalSinsDecreased,
+                        totalSinsDecreasedAllGoals = totalSinsDecreased,
+                        goalHistory = goalHistory,
+                        activeSheet = activeSheet
                     ),
                     isEffectsActive = false,
                     onIncrement = {},
@@ -511,8 +1050,9 @@ class GoodDeedsAndSinsUiTest {
                     onImportBackup = {},
                     onRequestClearHistory = {},
                     onConfirmClearHistory = {},
-                    onOpenSheet = {},
-                    onCloseSheet = {},
+                    onOpenSheet = onOpenSheet,
+                    onOpenSinsSettings = onOpenSinsSettings,
+                    onCloseSheet = onCloseSheet,
                     onRequestReset = {},
                     onConfirmReset = {},
                     onStartNewWird = {},
@@ -523,87 +1063,212 @@ class GoodDeedsAndSinsUiTest {
                 )
             }
         }
+        composeRule.waitForIdle()
     }
 
-    private fun assertDeedsLayoutNonOverlapping(expectedScreenWidthDp: Float) {
-        val sinsNode = composeRule.onNodeWithTag("sins_card").assertIsDisplayed()
-        val heartNode = composeRule.onNodeWithTag("heart_tasbih_area").assertIsDisplayed()
-        val deedsNode = composeRule.onNodeWithTag("good_deeds_card").assertIsDisplayed()
+    private fun assertHeaderCapsulesAboveHeart(
+        expectedScreenWidthDp: Float,
+        checkTitleAbove: Boolean
+    ) {
+        val sinsBounds = composeRule.onNodeWithTag("sins_card").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val deedsBounds = composeRule.onNodeWithTag("good_deeds_card").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val heartBounds = composeRule.onNodeWithTag("heart_tasbih_area").assertIsDisplayed().getUnclippedBoundsInRoot()
 
-        val sinsBounds = sinsNode.getUnclippedBoundsInRoot()
-        val heartBounds = heartNode.getUnclippedBoundsInRoot()
-        val deedsBounds = deedsNode.getUnclippedBoundsInRoot()
-
-        assertTrue("sins_card width must be positive", (sinsBounds.right - sinsBounds.left).value > 40f)
-        assertTrue("good_deeds_card width must be positive", (deedsBounds.right - deedsBounds.left).value > 40f)
+        assertTrue("sins_card width must be positive: $sinsBounds", (sinsBounds.right - sinsBounds.left).value > 60f)
+        assertTrue("good_deeds_card width must be positive: $deedsBounds", (deedsBounds.right - deedsBounds.left).value > 60f)
         assertTrue("sins_card must stay inside left edge: $sinsBounds", sinsBounds.left.value >= -0.5f)
         assertTrue(
             "good_deeds_card must stay inside right edge ($expectedScreenWidthDp): $deedsBounds",
             deedsBounds.right.value <= expectedScreenWidthDp + 1.0f
         )
         assertTrue(
-            "Screen LEFT must be Sins ($sinsBounds) left of Heart ($heartBounds)",
-            sinsBounds.right.value <= heartBounds.left.value + 1.0f
+            "Screen LEFT must be Sins ($sinsBounds) left of Good Deeds ($deedsBounds)",
+            sinsBounds.right.value <= deedsBounds.left.value + 1.0f
         )
         assertTrue(
-            "Screen RIGHT must be Good Deeds ($deedsBounds) right of Heart ($heartBounds)",
-            heartBounds.right.value <= deedsBounds.left.value + 1.0f
+            "Sins capsule ($sinsBounds) must sit ABOVE Heart ($heartBounds)",
+            sinsBounds.bottom.value <= heartBounds.top.value + 1.0f
         )
+        assertTrue(
+            "Good Deeds capsule ($deedsBounds) must sit ABOVE Heart ($heartBounds)",
+            deedsBounds.bottom.value <= heartBounds.top.value + 1.0f
+        )
+        if (checkTitleAbove) {
+            val titleBounds = composeRule.onNodeWithTag("app_main_title").assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue(
+                "Title ($titleBounds) must sit ABOVE Sins capsule ($sinsBounds)",
+                titleBounds.bottom.value <= sinsBounds.top.value + 1.0f
+            )
+            assertTrue(
+                "Title ($titleBounds) must sit ABOVE Good Deeds capsule ($deedsBounds)",
+                titleBounds.bottom.value <= deedsBounds.top.value + 1.0f
+            )
+        }
     }
 
     @Test
     @Config(qualifiers = "w411dp-h915dp-xxhdpi")
-    fun normalPhonePlacesSinsLeftHeartCenterGoodDeedsRightWithGroupedValues() {
-        renderHome(goodDeeds = BigInteger.valueOf(1100L), sins = BigInteger.valueOf(-86L))
-        assertDeedsLayoutNonOverlapping(411f)
-        composeRule.onNodeWithText("حسنات رمزية", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("سيئات رمزية", useUnmergedTree = true).assertIsDisplayed()
+    fun normalPhonePlacesCapsulesAboveFullWidthHeartWithConciseLabels() {
+        var opened: ActiveSheet? = null
+        renderHome(
+            goodDeeds = BigInteger.valueOf(1100L),
+            sins = BigInteger.valueOf(86L),
+            onOpenSheet = { opened = it }
+        )
+        assertHeaderCapsulesAboveHeart(expectedScreenWidthDp = 411f, checkTitleAbove = true)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        composeRule.onNodeWithText(context.getString(R.string.label_good_deeds), useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.label_sins), useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("good_deeds_value", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextEquals("1,100")
         composeRule.onNodeWithTag("sins_value", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertTextEquals("-86")
+            .assertTextEquals("86")
+
         val heartBounds = composeRule.onNodeWithTag("heart_tasbih_area").getUnclippedBoundsInRoot()
         assertTrue(
-            "Heart hero should expand to >= 250dp on 411dp phone, got ${heartBounds.right - heartBounds.left}",
-            (heartBounds.right - heartBounds.left).value >= 250f
+            "Heart hero should reclaim full width (>= 320dp on 411dp phone), got ${heartBounds.right - heartBounds.left}",
+            (heartBounds.right - heartBounds.left).value >= 320f
         )
+
+        composeRule.onNodeWithTag("good_deeds_card").performClick()
+        assertEquals(ActiveSheet.GoodDeedsDetails, opened)
+
+        composeRule.onNodeWithTag("sins_card").performClick()
+        assertEquals(ActiveSheet.SinsDetails, opened)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h915dp-xxhdpi")
+    fun goodDeedsDetailsDialogShowsCurrentGoalCumulativeTotalAndHistory() {
+        var dismissed = false
+        val history = listOf(
+            GoalDeedsSummary(
+                dhikrText = "أستغفر الله",
+                targetCountText = "1000",
+                istighfarCountText = "200",
+                goodDeedsText = "2000",
+                sinsDecreasedText = "5",
+                completedAtMillis = 1_797_700_000_000L
+            )
+        )
+        renderHome(
+            goodDeeds = BigInteger.valueOf(2500L),
+            currentGoalIstighfar = BigInteger.valueOf(50L),
+            totalIstighfar = BigInteger.valueOf(250L),
+            directIstighfar = BigInteger.valueOf(175L),
+            externalIstighfar = BigInteger.valueOf(75L),
+            goalHistory = history,
+            activeSheet = ActiveSheet.GoodDeedsDetails,
+            onCloseSheet = { dismissed = true }
+        )
+
+        composeRule.onNodeWithTag("good_deeds_details_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("details_current_goal_good_deeds", useUnmergedTree = true).assertTextEquals("500")
+        composeRule.onNodeWithTag("details_cumulative_good_deeds", useUnmergedTree = true).assertTextEquals("2,500")
+        composeRule.onNodeWithTag("details_total_istighfar", useUnmergedTree = true).assertTextEquals("250")
+        composeRule.onNodeWithTag("details_direct_istighfar", useUnmergedTree = true).assertTextEquals("175")
+        composeRule.onNodeWithTag("details_external_istighfar", useUnmergedTree = true).assertTextEquals("75")
+        composeRule.onNodeWithText("+2,000", useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("close_deeds_details_button").performClick()
+        assertTrue(dismissed)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h915dp-xxhdpi")
+    fun sinsDetailsDialogShowsModeBalanceDecreasesHistoryAndNavigatesToSettings() {
+        var dismissed = false
+        var openedSinsSettings = false
+        val history = listOf(
+            GoalDeedsSummary(
+                dhikrText = "أستغفر الله",
+                targetCountText = "1000",
+                istighfarCountText = "100",
+                goodDeedsText = "1000",
+                sinsDecreasedText = "3",
+                completedAtMillis = 1_797_700_000_000L
+            )
+        )
+        renderHome(
+            sins = BigInteger.valueOf(86L),
+            sinsCalculationMode = SinsCalculationMode.DEFINED_BALANCE,
+            currentGoalSinsDecreased = BigInteger.valueOf(2L),
+            totalSinsDecreased = BigInteger.valueOf(5L),
+            goalHistory = history,
+            activeSheet = ActiveSheet.SinsDetails,
+            onOpenSinsSettings = { openedSinsSettings = true },
+            onCloseSheet = { dismissed = true }
+        )
+
+        composeRule.onNodeWithTag("sins_details_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("details_sins_mode", useUnmergedTree = true).assertTextEquals("رصيد محدد")
+        composeRule.onNodeWithTag("details_current_sins_balance", useUnmergedTree = true).assertTextEquals("86")
+        composeRule.onNodeWithTag("details_current_goal_sins_decreases", useUnmergedTree = true).assertTextEquals("2")
+        composeRule.onNodeWithTag("details_total_sins_decreases", useUnmergedTree = true).assertTextEquals("5")
+        composeRule.onNodeWithText("-3", useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("change_sins_mode_button").performClick()
+        assertTrue(openedSinsSettings)
+
+        composeRule.onNodeWithTag("close_deeds_details_button").performClick()
+        assertTrue(dismissed)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h915dp-xxhdpi")
+    fun openDecrementModeShowsNegativeValueOnHomeCapsuleAndDetailsDialog() {
+        renderHome(
+            sins = BigInteger.valueOf(70L),
+            sinsCalculationMode = SinsCalculationMode.OPEN_DECREMENT,
+            openSinsCounter = BigInteger.valueOf(-100L),
+            currentGoalSinsDecreased = BigInteger.valueOf(100L),
+            totalSinsDecreased = BigInteger.valueOf(100L),
+            activeSheet = ActiveSheet.SinsDetails
+        )
+
+        composeRule.onNodeWithTag("sins_value", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals("-100")
+        composeRule.onNodeWithTag("details_sins_mode", useUnmergedTree = true).assertTextEquals("تناقص مفتوح")
+        composeRule.onNodeWithTag("details_current_sins_balance", useUnmergedTree = true).assertTextEquals("-100")
     }
 
     @Test
     @Config(qualifiers = "w320dp-h568dp-xxhdpi")
     fun smallPhoneRendersWithoutOverlapOrClipping() {
         renderHome()
-        assertDeedsLayoutNonOverlapping(320f)
+        assertHeaderCapsulesAboveHeart(expectedScreenWidthDp = 320f, checkTitleAbove = true)
     }
 
     @Test
     @Config(qualifiers = "w448dp-h998dp-xxhdpi")
     fun largePhoneRendersWithoutOverlapOrClipping() {
         renderHome()
-        assertDeedsLayoutNonOverlapping(448f)
+        assertHeaderCapsulesAboveHeart(expectedScreenWidthDp = 448f, checkTitleAbove = true)
     }
 
     @Test
     @Config(qualifiers = "w844dp-h390dp-xxhdpi")
     fun phoneLandscapeRendersWithoutOverlapOrClipping() {
         renderHome()
-        assertDeedsLayoutNonOverlapping(844f)
+        assertHeaderCapsulesAboveHeart(expectedScreenWidthDp = 844f, checkTitleAbove = false)
     }
 
     @Test
     @Config(qualifiers = "w768dp-h1024dp-xxhdpi")
     fun tabletPortraitRendersWithoutOverlapOrClipping() {
         renderHome()
-        assertDeedsLayoutNonOverlapping(768f)
+        assertHeaderCapsulesAboveHeart(expectedScreenWidthDp = 768f, checkTitleAbove = true)
     }
 
     @Test
     @Config(qualifiers = "w1280dp-h800dp-xxhdpi")
     fun tabletLandscapeRendersWithoutOverlapOrClipping() {
         renderHome()
-        assertDeedsLayoutNonOverlapping(1280f)
+        assertHeaderCapsulesAboveHeart(expectedScreenWidthDp = 1280f, checkTitleAbove = false)
     }
 
     @Test
@@ -655,9 +1320,12 @@ class GoodDeedsAndSinsUiTest {
                 )
             }
         }
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("sins_settings_card").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("الرصيد الرمزي للسيئات").assertIsDisplayed()
+        composeRule.onNodeWithText("إعدادات السيئات").assertIsDisplayed()
+        composeRule.onNodeWithTag("sins_mode_defined_balance_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("sins_mode_open_decrement_button").performScrollTo().assertIsDisplayed()
 
         for (preset in GoodDeedsConfig.SYMBOLIC_SINS_PRESETS) {
             composeRule.onNodeWithTag("sins_preset_$preset")
@@ -672,5 +1340,64 @@ class GoodDeedsAndSinsUiTest {
         input.performTextInput("250")
         composeRule.onNodeWithTag("apply_sins_balance_button").performScrollTo().performClick()
         assertEquals("250", appliedValues.last())
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h915dp-xxhdpi")
+    fun settingsSheetOpenDecrementHidesInitialBalanceInputAndShowsOpenValue() {
+        var selectedMode: SinsCalculationMode? = null
+        composeRule.setContent {
+            WashHeartTheme(forceRtl = true) {
+                SettingsSheet(
+                    playbackSpeed = PlaybackSpeed.SPEED_1X,
+                    playbackSpeedMultiplier = 1.0f,
+                    isVibrationEnabled = true,
+                    isSoundEnabled = false,
+                    isHeartbeatEnabled = true,
+                    isNightModeEnabled = true,
+                    heartScale = HeartAppearanceDefaults.DEFAULT_SCALE,
+                    heartPosition = HeartPosition.CENTER,
+                    sinsCalculationMode = SinsCalculationMode.OPEN_DECREMENT,
+                    definedSinsInitialBalance = BigInteger.valueOf(500L),
+                    sinsCount = BigInteger.valueOf(420L),
+                    openSinsCounter = BigInteger.valueOf(-45L),
+                    continueAfterTarget = false,
+                    isDhikrVoiceEnabled = false,
+                    isIstighfarChantEnabled = false,
+                    isVoicePromptEnabled = false,
+                    audioVolume = 0.75f,
+                    customAudioName = null,
+                    ttsAvailable = true,
+                    onSelectSpeed = {},
+                    onSelectSpeedMultiplier = {},
+                    onToggleVibration = {},
+                    onToggleSound = {},
+                    onToggleHeartbeat = {},
+                    onToggleNightMode = {},
+                    onChangeHeartScale = {},
+                    onResetHeartScale = {},
+                    onSelectHeartPosition = {},
+                    onSetSinsCalculationMode = { selectedMode = it },
+                    onSetSymbolicSinsBalance = { true },
+                    onToggleContinueAfterTarget = {},
+                    onToggleDhikrVoice = {},
+                    onToggleIstighfarChant = {},
+                    onToggleVoicePrompt = {},
+                    onChangeVolume = {},
+                    onPickCustomAudio = {},
+                    onClearCustomAudio = {},
+                    onPreviewAudio = {},
+                    onRequestReset = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("open_sins_mode_info_card").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_open_sins_value", useUnmergedTree = true).assertTextEquals("-45")
+        composeRule.onNodeWithTag("sins_balance_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("sins_mode_defined_balance_button").performScrollTo().performClick()
+        assertEquals(SinsCalculationMode.DEFINED_BALANCE, selectedMode)
     }
 }

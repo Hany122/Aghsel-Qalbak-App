@@ -14,6 +14,7 @@ import com.example.domain.ActiveSheet
 import com.example.domain.CompletionPhase
 import com.example.domain.HeartPosition
 import com.example.domain.PlaybackSpeed
+import com.example.domain.SinsCalculationMode
 import com.example.domain.TasbihNumberUtils
 import com.example.domain.TasbihSoundOption
 import com.example.ui.components.ExternalDhikrFormatter
@@ -74,14 +75,66 @@ private class FakeExternalPrefs(
         if (failWrites) throw IOException("simulated write failure")
         flow.value = flow.value.copy(
             goodDeedsCount = goodDeedsCount.max(BigInteger.ZERO),
-            sinsCount = sinsCount
+            sinsCount = sinsCount.max(BigInteger.ZERO)
         )
     }
 
     override suspend fun saveSinsCount(sinsCount: BigInteger) {
         if (failWrites) throw IOException("simulated write failure")
         flow.value = flow.value.copy(
-            sinsCount = sinsCount
+            sinsCount = sinsCount.max(BigInteger.ZERO)
+        )
+    }
+
+    override suspend fun saveSinsCalculationMode(mode: SinsCalculationMode) {
+        if (failWrites) throw IOException("simulated write failure")
+        flow.value = flow.value.copy(sinsCalculationMode = mode)
+    }
+
+    override suspend fun saveDefinedSinsBalance(
+        initialBalance: BigInteger,
+        remainingBalance: BigInteger
+    ) {
+        if (failWrites) throw IOException("simulated write failure")
+        flow.value = flow.value.copy(
+            definedSinsInitialBalance = initialBalance.max(BigInteger.ZERO),
+            sinsCount = remainingBalance.max(BigInteger.ZERO)
+        )
+    }
+
+    override suspend fun saveDeedsStats(
+        goodDeedsCount: BigInteger,
+        sinsCount: BigInteger,
+        openSinsCounter: BigInteger,
+        currentGoalIstighfarCount: BigInteger,
+        totalIstighfarAllGoals: BigInteger,
+        directIstighfarAllGoals: BigInteger,
+        externalIstighfarAllGoals: BigInteger,
+        currentGoalSinsDecreased: BigInteger,
+        totalSinsDecreasedAllGoals: BigInteger
+    ) {
+        if (failWrites) throw IOException("simulated write failure")
+        flow.value = flow.value.copy(
+            goodDeedsCount = goodDeedsCount.max(BigInteger.ZERO),
+            sinsCount = sinsCount.max(BigInteger.ZERO),
+            openSinsCounter = openSinsCounter,
+            currentGoalIstighfarCount = currentGoalIstighfarCount.max(BigInteger.ZERO),
+            totalIstighfarAllGoals = totalIstighfarAllGoals.max(BigInteger.ZERO),
+            directIstighfarAllGoals = directIstighfarAllGoals.max(BigInteger.ZERO),
+            externalIstighfarAllGoals = externalIstighfarAllGoals.max(BigInteger.ZERO),
+            currentGoalSinsDecreased = currentGoalSinsDecreased.max(BigInteger.ZERO),
+            totalSinsDecreasedAllGoals = totalSinsDecreasedAllGoals.max(BigInteger.ZERO)
+        )
+    }
+
+    override suspend fun archiveGoalAndResetCurrentCount(goalHistoryRaw: String) {
+        if (failWrites) throw IOException("simulated write failure")
+        flow.value = flow.value.copy(
+            currentCount = BigInteger.ZERO,
+            healingSpotsRaw = "",
+            currentGoalIstighfarCount = BigInteger.ZERO,
+            currentGoalSinsDecreased = BigInteger.ZERO,
+            goalHistoryRaw = goalHistoryRaw
         )
     }
 
@@ -110,7 +163,12 @@ private class FakeExternalPrefs(
         flow.value = flow.value.copy(healingSpotsRaw = raw)
     }
     override suspend fun resetCurrentCountOnly() {
-        flow.value = flow.value.copy(currentCount = BigInteger.ZERO, healingSpotsRaw = "")
+        flow.value = flow.value.copy(
+            currentCount = BigInteger.ZERO,
+            healingSpotsRaw = "",
+            currentGoalIstighfarCount = BigInteger.ZERO,
+            currentGoalSinsDecreased = BigInteger.ZERO
+        )
     }
     override suspend fun restoreSnapshot(snapshot: StoredTasbihState) {
         flow.value = snapshot

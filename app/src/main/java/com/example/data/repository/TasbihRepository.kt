@@ -18,6 +18,7 @@ import com.example.domain.HeartAppearanceDefaults
 import com.example.domain.HeartPosition
 import com.example.domain.PlaybackSpeed
 import com.example.domain.PlaybackSpeedConfig
+import com.example.domain.SinsCalculationMode
 import com.example.domain.TasbihNumberUtils
 import com.example.domain.TasbihPresets
 import com.example.domain.TasbihSoundOption
@@ -58,6 +59,20 @@ interface TasbihRepository {
     suspend fun saveHealingSpotsRaw(raw: String)
     suspend fun saveGoodDeedsAndSins(goodDeedsCount: BigInteger, sinsCount: BigInteger)
     suspend fun saveSinsCount(sinsCount: BigInteger)
+    suspend fun saveSinsCalculationMode(mode: SinsCalculationMode)
+    suspend fun saveDefinedSinsBalance(initialBalance: BigInteger, remainingBalance: BigInteger)
+    suspend fun saveDeedsStats(
+        goodDeedsCount: BigInteger,
+        sinsCount: BigInteger,
+        openSinsCounter: BigInteger,
+        currentGoalIstighfarCount: BigInteger,
+        totalIstighfarAllGoals: BigInteger,
+        directIstighfarAllGoals: BigInteger,
+        externalIstighfarAllGoals: BigInteger,
+        currentGoalSinsDecreased: BigInteger,
+        totalSinsDecreasedAllGoals: BigInteger
+    )
+    suspend fun archiveGoalAndResetCurrentCount(goalHistoryRaw: String)
     suspend fun resetCurrentCountOnly()
     suspend fun recordCompletedWird(dhikrText: String, count: BigInteger, targetCount: BigInteger)
     suspend fun incrementDhikrUsage(dhikrText: String, delta: Long)
@@ -198,6 +213,45 @@ class DefaultTasbihRepository(
 
     override suspend fun saveSinsCount(sinsCount: BigInteger) {
         preferences.saveSinsCount(sinsCount)
+    }
+
+    override suspend fun saveSinsCalculationMode(mode: SinsCalculationMode) {
+        preferences.saveSinsCalculationMode(mode)
+    }
+
+    override suspend fun saveDefinedSinsBalance(
+        initialBalance: BigInteger,
+        remainingBalance: BigInteger
+    ) {
+        preferences.saveDefinedSinsBalance(initialBalance, remainingBalance)
+    }
+
+    override suspend fun saveDeedsStats(
+        goodDeedsCount: BigInteger,
+        sinsCount: BigInteger,
+        openSinsCounter: BigInteger,
+        currentGoalIstighfarCount: BigInteger,
+        totalIstighfarAllGoals: BigInteger,
+        directIstighfarAllGoals: BigInteger,
+        externalIstighfarAllGoals: BigInteger,
+        currentGoalSinsDecreased: BigInteger,
+        totalSinsDecreasedAllGoals: BigInteger
+    ) {
+        preferences.saveDeedsStats(
+            goodDeedsCount = goodDeedsCount,
+            sinsCount = sinsCount,
+            openSinsCounter = openSinsCounter,
+            currentGoalIstighfarCount = currentGoalIstighfarCount,
+            totalIstighfarAllGoals = totalIstighfarAllGoals,
+            directIstighfarAllGoals = directIstighfarAllGoals,
+            externalIstighfarAllGoals = externalIstighfarAllGoals,
+            currentGoalSinsDecreased = currentGoalSinsDecreased,
+            totalSinsDecreasedAllGoals = totalSinsDecreasedAllGoals
+        )
+    }
+
+    override suspend fun archiveGoalAndResetCurrentCount(goalHistoryRaw: String) {
+        preferences.archiveGoalAndResetCurrentCount(goalHistoryRaw)
     }
 
     override suspend fun resetCurrentCountOnly() {
@@ -378,8 +432,18 @@ class DefaultTasbihRepository(
                 put("healingSpotsRaw", state.healingSpotsRaw)
                 put("totalLifetimeCount", TasbihNumberUtils.toSafeLongClamped(state.totalLifetimeCount, 0L))
                 put("totalLifetimeCountText", state.totalLifetimeCount.toString())
-                put("goodDeedsCountText", state.goodDeedsCount.toString())
-                put("sinsCountText", state.sinsCount.toString())
+                put("goodDeedsCountText", state.goodDeedsCount.max(BigInteger.ZERO).toString())
+                put("sinsCalculationMode", state.sinsCalculationMode.id)
+                put("definedSinsInitialBalanceText", state.definedSinsInitialBalance.max(BigInteger.ZERO).toString())
+                put("sinsCountText", state.sinsCount.max(BigInteger.ZERO).toString())
+                put("openSinsCounterText", state.openSinsCounter.toString())
+                put("currentGoalIstighfarText", state.currentGoalIstighfarCount.max(BigInteger.ZERO).toString())
+                put("totalIstighfarAllGoalsText", state.totalIstighfarAllGoals.max(BigInteger.ZERO).toString())
+                put("directIstighfarAllGoalsText", state.directIstighfarAllGoals.max(BigInteger.ZERO).toString())
+                put("externalIstighfarAllGoalsText", state.externalIstighfarAllGoals.max(BigInteger.ZERO).toString())
+                put("currentGoalSinsDecreasedText", state.currentGoalSinsDecreased.max(BigInteger.ZERO).toString())
+                put("totalSinsDecreasedAllGoalsText", state.totalSinsDecreasedAllGoals.max(BigInteger.ZERO).toString())
+                put("goalHistoryRaw", state.goalHistoryRaw)
             })
 
             put("dhikrConfigs", JSONArray().apply {
@@ -496,8 +560,49 @@ class DefaultTasbihRepository(
                     totalLifetimeCount = lifetimeBig,
                     goodDeedsCount = TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("goodDeedsCountText", ""))
                         ?: BigInteger.ZERO,
-                    sinsCount = TasbihNumberUtils.parseSignedBigInteger(s.optString("sinsCountText", ""))
-                        ?: BigInteger.ZERO
+                    sinsCalculationMode = SinsCalculationMode.fromId(
+                        s.optString("sinsCalculationMode", SinsCalculationMode.DEFINED_BALANCE.id)
+                    ),
+                    definedSinsInitialBalance = TasbihNumberUtils.parseNonNegativeBigInteger(
+                        s.optString("definedSinsInitialBalanceText", "")
+                    ) ?: (TasbihNumberUtils.parseSignedBigInteger(s.optString("sinsCountText", ""))
+                        ?: BigInteger.ZERO).max(BigInteger.ZERO),
+                    sinsCount = (TasbihNumberUtils.parseSignedBigInteger(s.optString("sinsCountText", ""))
+                        ?: BigInteger.ZERO).max(BigInteger.ZERO),
+                    openSinsCounter = TasbihNumberUtils.parseSignedBigInteger(
+                        s.optString("openSinsCounterText", "")
+                    ) ?: BigInteger.ZERO,
+                    currentGoalIstighfarCount = TasbihNumberUtils.parseNonNegativeBigInteger(
+                        s.optString("currentGoalIstighfarText", "")
+                    ) ?: BigInteger.ZERO,
+                    totalIstighfarAllGoals = TasbihNumberUtils.parseNonNegativeBigInteger(
+                        s.optString("totalIstighfarAllGoalsText", "")
+                    ) ?: (TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("goodDeedsCountText", ""))
+                        ?.divide(BigInteger.TEN)
+                        ?: BigInteger.ZERO),
+                    directIstighfarAllGoals = TasbihNumberUtils.parseNonNegativeBigInteger(
+                        s.optString("directIstighfarAllGoalsText", "")
+                    ) ?: run {
+                        val total = TasbihNumberUtils.parseNonNegativeBigInteger(
+                            s.optString("totalIstighfarAllGoalsText", "")
+                        ) ?: (TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("goodDeedsCountText", ""))
+                            ?.divide(BigInteger.TEN)
+                            ?: BigInteger.ZERO)
+                        val external = TasbihNumberUtils.parseNonNegativeBigInteger(
+                            s.optString("externalIstighfarAllGoalsText", "")
+                        ) ?: BigInteger.ZERO
+                        total.subtract(external).max(BigInteger.ZERO)
+                    },
+                    externalIstighfarAllGoals = TasbihNumberUtils.parseNonNegativeBigInteger(
+                        s.optString("externalIstighfarAllGoalsText", "")
+                    ) ?: BigInteger.ZERO,
+                    currentGoalSinsDecreased = TasbihNumberUtils.parseNonNegativeBigInteger(
+                        s.optString("currentGoalSinsDecreasedText", "")
+                    ) ?: BigInteger.ZERO,
+                    totalSinsDecreasedAllGoals = TasbihNumberUtils.parseNonNegativeBigInteger(
+                        s.optString("totalSinsDecreasedAllGoalsText", "")
+                    ) ?: BigInteger.ZERO,
+                    goalHistoryRaw = s.optString("goalHistoryRaw", "")
                 )
                 preferences.restoreSnapshot(snapshot)
                 restoredCount++

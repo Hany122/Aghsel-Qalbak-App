@@ -150,7 +150,7 @@ class MainActivity : ComponentActivity() {
                         MainTasbihScreen(
                             uiState = uiState,
                             isEffectsActive = isAppInForeground.value && !showBrandSplash.value,
-                            onIncrement = viewModel::incrementManual,
+                            onIncrement = { viewModel.incrementManual() },
                             onDecrement = viewModel::decrementManual,
                             onToggleAutoPlay = viewModel::toggleAutoPlay,
                             onCycleSpeed = viewModel::cyclePlaybackSpeed,
@@ -173,7 +173,9 @@ class MainActivity : ComponentActivity() {
                             onChangeHeartScale = viewModel::setHeartScale,
                             onResetHeartScale = viewModel::resetHeartScale,
                             onSelectHeartPosition = viewModel::setHeartPosition,
+                            onSetSinsCalculationMode = viewModel::setSinsCalculationMode,
                             onSetSymbolicSinsBalance = viewModel::setSymbolicSinsBalance,
+                            onOpenSinsSettings = viewModel::openSinsSettings,
                             onToggleContinueAfterTarget = viewModel::toggleContinueAfterTarget,
                             onToggleDhikrVoice = viewModel::toggleDhikrVoice,
                             onToggleIstighfarChant = viewModel::toggleIstighfarChant,

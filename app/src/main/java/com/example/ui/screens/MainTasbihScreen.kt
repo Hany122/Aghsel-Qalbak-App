@@ -83,6 +83,7 @@ import com.example.domain.HeartPosition
 import com.example.domain.HeartStage
 import com.example.domain.PlaybackSpeed
 import com.example.domain.PlaybackSpeedConfig
+import com.example.domain.SinsCalculationMode
 import com.example.domain.StatsPeriod
 import com.example.domain.TasbihNumberUtils
 import com.example.domain.TasbihSoundOption
@@ -95,11 +96,12 @@ import com.example.ui.components.DhikrPickerSheet
 import com.example.ui.components.EditDhikrDialog
 import com.example.ui.components.ExternalDhikrAddDialog
 import com.example.ui.components.ExternalDhikrHistorySheet
-import com.example.ui.components.GoodDeedsCard
+import com.example.ui.components.DeedsAndSinsHeaderRow
+import com.example.ui.components.GoodDeedsDetailsDialog
 import com.example.ui.components.HeartStageIndicatorDots
 import com.example.ui.components.ResetConfirmDialog
 import com.example.ui.components.SettingsSheet
-import com.example.ui.components.SinsCard
+import com.example.ui.components.SinsDetailsDialog
 import com.example.ui.components.StarrySkyBackground
 import com.example.ui.components.StatisticsSheet
 import com.example.ui.components.TASBIH_BEAD_COUNT
@@ -155,7 +157,9 @@ fun MainTasbihScreen(
     onChangeHeartScale: (Float) -> Unit = {},
     onResetHeartScale: () -> Unit = {},
     onSelectHeartPosition: (HeartPosition) -> Unit = {},
+    onSetSinsCalculationMode: (SinsCalculationMode) -> Unit = {},
     onSetSymbolicSinsBalance: (String) -> Boolean = { false },
+    onOpenSinsSettings: () -> Unit = {},
     onToggleContinueAfterTarget: () -> Unit,
     onToggleDhikrVoice: () -> Unit,
     onToggleIstighfarChant: () -> Unit,
@@ -277,20 +281,13 @@ fun MainTasbihScreen(
                 val heroPaneWidth = innerWidth * 0.58f
                 val controlsPaneWidth = innerWidth * 0.42f
 
-                val sideGap = if (isTablet) 12.dp else 4.dp
-                val sideCardWidth = when {
-                    isShortHeight -> 72.dp
-                    isTablet && availableWidth >= 1000.dp -> 114.dp
-                    isTablet -> 100.dp
-                    else -> 80.dp
-                }
-                val sideCardHeight = (sideCardWidth * 1.18f).coerceIn(80.dp, 134.dp)
+                val headerCapsuleReserve = if (isShortHeight) 52.dp else 64.dp
                 val stageReserve = if (isShortHeight) 30.dp else 40.dp
-                val maxHeroWidth = (heroPaneWidth - sideCardWidth * 2 - sideGap * 2).coerceAtLeast(164.dp)
+                val maxHeroWidth = (heroPaneWidth - 8.dp).coerceAtLeast(180.dp)
                 val heroSize = minOf(
                     maxHeroWidth,
-                    paneHeight - stageReserve
-                ).coerceIn(164.dp, if (isTablet) 460.dp else 320.dp)
+                    paneHeight - headerCapsuleReserve - stageReserve
+                ).coerceIn(180.dp, if (isTablet) 500.dp else 340.dp)
 
                 val counterDiameter = when {
                     isShortHeight -> (paneHeight * 0.32f).coerceIn(98.dp, 120.dp)
@@ -346,7 +343,7 @@ fun MainTasbihScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(if (isTablet) 24.dp else 12.dp)
                     ) {
-                        // Hero Pane: Sins (left) + centered square heart & droplet ring + Good Deeds (right).
+                        // Hero Pane: horizontal deeds/sins bar above the full-size centered heart & droplet ring.
                         Column(
                             modifier = Modifier
                                 .weight(1.12f)
@@ -354,20 +351,46 @@ fun MainTasbihScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
-                            HeroWithDeedsRow(
-                                heroSize = heroSize,
-                                sideCardWidth = sideCardWidth,
-                                sideCardHeight = sideCardHeight,
-                                sideGap = sideGap,
-                                beadIndex = beadIndex,
-                                uiState = uiState,
+                            DeedsAndSinsHeaderRow(
+                                goodDeedsCount = uiState.goodDeedsCount,
+                                sinsCount = uiState.displayedSinsValue,
+                                goodDeedsTick = uiState.goodDeedsTick,
+                                sinsTick = uiState.sinsTick,
                                 isCompact = isShortHeight,
-                                isEffectsActive = isEffectsActive,
-                                heartCd = heartCd,
-                                heartTapSource = heartTapSource,
-                                onIncrement = onIncrement,
-                                onCelebrationFinished = onCelebrationFinished
+                                isTablet = isTablet,
+                                onGoodDeedsClick = {
+                                    dismissTooltip()
+                                    onOpenSheet(ActiveSheet.GoodDeedsDetails)
+                                },
+                                onSinsClick = {
+                                    dismissTooltip()
+                                    onOpenSheet(ActiveSheet.SinsDetails)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = if (isTablet) 460.dp else 360.dp)
                             )
+
+                            Spacer(modifier = Modifier.height(if (isShortHeight) 2.dp else 8.dp))
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                HeartHeroStage(
+                                    heroSize = heroSize,
+                                    beadIndex = beadIndex,
+                                    uiState = uiState,
+                                    isCompact = isShortHeight,
+                                    isEffectsActive = isEffectsActive,
+                                    heartCd = heartCd,
+                                    heartTapSource = heartTapSource,
+                                    onIncrement = onIncrement,
+                                    onCelebrationFinished = onCelebrationFinished
+                                )
+                            }
 
                             Spacer(modifier = Modifier.height(if (isShortHeight) 2.dp else 6.dp))
 
@@ -464,37 +487,29 @@ fun MainTasbihScreen(
                 val usableWidth = (minOf(availableWidth, maxContainerWidth) - horizontalPad * 2)
                     .coerceAtLeast(240.dp)
 
-                val sideGap = when {
-                    isTabletPortrait -> 12.dp
-                    isNarrowWidth -> 2.dp
-                    else -> 3.dp
+                val headerCapsuleHeight = when {
+                    isCompactHeight || isNarrowWidth -> 48.dp
+                    isTabletPortrait -> 60.dp
+                    else -> 52.dp
                 }
-                val sideCardWidth = when {
-                    isNarrowWidth -> 62.dp
-                    isTabletPortrait -> 120.dp
-                    availableWidth >= 430.dp -> 76.dp
-                    else -> 68.dp
-                }
-                val sideCardHeight = (sideCardWidth * 1.18f).coerceIn(78.dp, 134.dp)
-
                 val counterDiameter = when {
-                    availableHeight < 610.dp || isNarrowWidth -> 102.dp
-                    isCompactHeight -> 114.dp
-                    isTabletPortrait -> 156.dp
-                    availableHeight > 880.dp -> 132.dp
-                    else -> 126.dp
+                    availableHeight < 610.dp || isNarrowWidth -> 100.dp
+                    isCompactHeight -> 110.dp
+                    isTabletPortrait -> 152.dp
+                    availableHeight > 880.dp -> 128.dp
+                    else -> 122.dp
                 }
                 val titleFontSize = when {
                     availableHeight < 610.dp || isNarrowWidth -> 28.sp
                     isCompactHeight -> 32.sp
                     isTabletPortrait -> 44.sp
-                    else -> 37.sp
+                    else -> 36.sp
                 }
                 val dhikrFontSize = when {
                     isNarrowWidth -> if (uiState.selectedDhikr.length > 26) 18.sp else 21.sp
                     isCompactHeight -> if (uiState.selectedDhikr.length > 26) 19.sp else 23.sp
                     isTabletPortrait -> if (uiState.selectedDhikr.length > 26) 26.sp else 32.sp
-                    else -> if (uiState.selectedDhikr.length > 26) 22.sp else 27.sp
+                    else -> if (uiState.selectedDhikr.length > 26) 22.sp else 26.sp
                 }
                 val iconVisualSize = when {
                     isCompactHeight || isNarrowWidth -> 34.dp
@@ -502,20 +517,20 @@ fun MainTasbihScreen(
                     else -> 38.dp
                 }
 
-                // Height and width budgets push controls neatly downward so the heart dominates the center.
+                // Heart-first budget: capsules sit cleanly above the heart, freeing the FULL screen width for the heart.
                 val bottomPad = when {
                     isCompactHeight -> 4.dp
-                    isTabletPortrait -> 18.dp
+                    isTabletPortrait -> 16.dp
                     else -> 8.dp
                 }
-                val chromeHeightBudget = (if (isCompactHeight) 210.dp else if (isTabletPortrait) 270.dp else 236.dp) +
+                val chromeHeightBudget = headerCapsuleHeight +
+                    (if (isCompactHeight) 206.dp else if (isTabletPortrait) 270.dp else 238.dp) +
                     counterDiameter + bottomPad + verticalPad * 2
-                val remainingHeightForHero = (availableHeight - chromeHeightBudget).coerceAtLeast(160.dp)
-                val maxHeroWidth = (usableWidth - sideCardWidth * 2 - sideGap * 2).coerceAtLeast(160.dp)
+                val remainingHeightForHero = (availableHeight - chromeHeightBudget).coerceAtLeast(180.dp)
                 val heroSize = minOf(
-                    maxHeroWidth,
+                    usableWidth,
                     remainingHeightForHero
-                ).coerceIn(160.dp, if (isTabletPortrait) 480.dp else 340.dp)
+                ).coerceIn(180.dp, if (isTabletPortrait) 500.dp else 390.dp)
 
                 Column(
                     modifier = Modifier
@@ -550,18 +565,39 @@ fun MainTasbihScreen(
                         speedLabel = speedLabel
                     )
 
-                    // Give the heart + symbolic side cards the entire reclaimed middle canvas.
+                    Spacer(modifier = Modifier.height(if (isCompactHeight) 4.dp else 6.dp))
+
+                    // Horizontal Sins (left) and Good Deeds (right) capsules above the heart.
+                    DeedsAndSinsHeaderRow(
+                        goodDeedsCount = uiState.goodDeedsCount,
+                        sinsCount = uiState.displayedSinsValue,
+                        goodDeedsTick = uiState.goodDeedsTick,
+                        sinsTick = uiState.sinsTick,
+                        isCompact = isCompactHeight || isNarrowWidth,
+                        isTablet = isTabletPortrait,
+                        onGoodDeedsClick = {
+                            dismissTooltip()
+                            onOpenSheet(ActiveSheet.GoodDeedsDetails)
+                        },
+                        onSinsClick = {
+                            dismissTooltip()
+                            onOpenSheet(ActiveSheet.SinsDetails)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = if (isNarrowWidth) 2.dp else 6.dp)
+                            .widthIn(max = if (isTabletPortrait) 520.dp else 440.dp)
+                    )
+
+                    // Full-width hero canvas keeping the 3D heart & complete droplet ring at original full scale.
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
                         contentAlignment = Alignment.Center
                     ) {
-                        HeroWithDeedsRow(
+                        HeartHeroStage(
                             heroSize = heroSize,
-                            sideCardWidth = sideCardWidth,
-                            sideCardHeight = sideCardHeight,
-                            sideGap = sideGap,
                             beadIndex = beadIndex,
                             uiState = uiState,
                             isCompact = isCompactHeight,
@@ -573,7 +609,7 @@ fun MainTasbihScreen(
                         )
                     }
 
-                    // Compact lower dock: stage badge, dhikr selector, secondary icons, and counter ring.
+                    // Compact lower dock: stage badge, dhikr selector with flourishes, secondary icons, counter ring.
                     HeartStageBadge(
                         stageTitle = stageTitle,
                         purityPercent = uiState.purityPercent,
@@ -582,13 +618,13 @@ fun MainTasbihScreen(
                         glassCardAlpha = glassCardAlpha
                     )
 
-                    Spacer(modifier = Modifier.height(if (isCompactHeight) 4.dp else 6.dp))
+                    Spacer(modifier = Modifier.height(if (isCompactHeight) 3.dp else 6.dp))
 
                     SelectedDhikrPill(
                         dhikrText = uiState.selectedDhikr,
                         fontSize = dhikrFontSize,
                         daylight = daylight,
-                        horizontalPad = if (isNarrowWidth) 14.dp else 18.dp,
+                        horizontalPad = if (isNarrowWidth) 14.dp else 20.dp,
                         verticalPad = if (isCompactHeight) 3.dp else 5.dp,
                         onClick = {
                             dismissTooltip()
@@ -694,7 +730,11 @@ fun MainTasbihScreen(
                 isNightModeEnabled = uiState.isNightModeEnabled,
                 heartScale = uiState.heartScale,
                 heartPosition = uiState.heartPosition,
+                sinsCalculationMode = uiState.sinsCalculationMode,
+                definedSinsInitialBalance = uiState.definedSinsInitialBalance,
                 sinsCount = uiState.sinsCount,
+                openSinsCounter = uiState.openSinsCounter,
+                scrollToSinsTrigger = uiState.settingsScrollToSinsTrigger,
                 continueAfterTarget = uiState.continueAfterTarget,
                 isDhikrVoiceEnabled = uiState.isDhikrVoiceEnabled,
                 isIstighfarChantEnabled = uiState.isIstighfarChantEnabled,
@@ -713,6 +753,7 @@ fun MainTasbihScreen(
                 onChangeHeartScale = onChangeHeartScale,
                 onResetHeartScale = onResetHeartScale,
                 onSelectHeartPosition = onSelectHeartPosition,
+                onSetSinsCalculationMode = onSetSinsCalculationMode,
                 onSetSymbolicSinsBalance = onSetSymbolicSinsBalance,
                 onToggleContinueAfterTarget = onToggleContinueAfterTarget,
                 onToggleDhikrVoice = onToggleDhikrVoice,
@@ -773,6 +814,30 @@ fun MainTasbihScreen(
             ExternalDhikrHistorySheet(
                 logs = uiState.externalDhikrLogs,
                 externalTotalCount = uiState.externalTotalCount,
+                onDismiss = onCloseSheet
+            )
+        }
+
+        ActiveSheet.GoodDeedsDetails -> {
+            GoodDeedsDetailsDialog(
+                currentGoalGoodDeeds = uiState.currentGoalGoodDeeds,
+                cumulativeGoodDeeds = uiState.goodDeedsCount,
+                totalIstighfarAllGoals = uiState.totalIstighfarAllGoals,
+                directIstighfarAllGoals = uiState.directIstighfarAllGoals,
+                externalIstighfarAllGoals = uiState.externalIstighfarAllGoals,
+                goalHistory = uiState.goalHistory,
+                onDismiss = onCloseSheet
+            )
+        }
+
+        ActiveSheet.SinsDetails -> {
+            SinsDetailsDialog(
+                currentSinsValue = uiState.displayedSinsValue,
+                sinsCalculationMode = uiState.sinsCalculationMode,
+                currentGoalDecreases = uiState.currentGoalSinsDecreased,
+                totalDecreasesAllGoals = uiState.totalSinsDecreasedAllGoals,
+                goalHistory = uiState.goalHistory,
+                onChangeSinsMode = onOpenSinsSettings,
                 onDismiss = onCloseSheet
             )
         }
@@ -968,60 +1033,7 @@ private fun HeartHeroStage(
     }
 }
 
-/**
- * Reference-faithful trio layout:
- * Screen LEFT = SinsCard (red drop)  |  CENTER = 3D Heart + Droplet Ring  |  Screen RIGHT = GoodDeedsCard (green sprout).
- * Uses explicit LTR horizontal order so Arabic RTL layout never swaps the cards' visual sides.
- */
-@Composable
-private fun HeroWithDeedsRow(
-    heroSize: Dp,
-    sideCardWidth: Dp,
-    sideCardHeight: Dp,
-    sideGap: Dp,
-    beadIndex: Int,
-    uiState: TasbihUiState,
-    isCompact: Boolean,
-    isEffectsActive: Boolean,
-    heartCd: String,
-    heartTapSource: MutableInteractionSource,
-    onIncrement: () -> Unit,
-    onCelebrationFinished: () -> Unit
-) {
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(sideGap, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SinsCard(
-                count = uiState.sinsCount,
-                pulseTick = uiState.sinsTick,
-                cardWidth = sideCardWidth,
-                cardHeight = sideCardHeight
-            )
-
-            HeartHeroStage(
-                heroSize = heroSize,
-                beadIndex = beadIndex,
-                uiState = uiState,
-                isCompact = isCompact,
-                isEffectsActive = isEffectsActive,
-                heartCd = heartCd,
-                heartTapSource = heartTapSource,
-                onIncrement = onIncrement,
-                onCelebrationFinished = onCelebrationFinished
-            )
-
-            GoodDeedsCard(
-                count = uiState.goodDeedsCount,
-                pulseTick = uiState.goodDeedsTick,
-                cardWidth = sideCardWidth,
-                cardHeight = sideCardHeight
-            )
-        }
-    }
-}
+// HeroWithDeedsRow removed: Deeds & Sins header capsules now live cleanly above the full-size HeartHeroStage.
 
 @Composable
 private fun HeartStageBadge(
@@ -1067,9 +1079,9 @@ private fun SelectedDhikrPill(
     onClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = GlassOverlay.copy(alpha = (0.42f + daylight * 0.34f).coerceIn(0.42f, 0.78f)),
-        border = BorderStroke(1.dp, GlassBorder.copy(alpha = 0.25f + daylight * 0.20f)),
+        shape = RoundedCornerShape(24.dp),
+        color = GlassOverlay.copy(alpha = (0.48f + daylight * 0.30f).coerceIn(0.48f, 0.80f)),
+        border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.45f + daylight * 0.20f)),
         modifier = Modifier
             .testTag("selected_dhikr_button")
             .clickable(onClick = onClick)

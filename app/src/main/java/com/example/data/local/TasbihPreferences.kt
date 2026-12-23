@@ -15,6 +15,7 @@ import com.example.domain.HeartAppearanceDefaults
 import com.example.domain.HeartPosition
 import com.example.domain.PlaybackSpeed
 import com.example.domain.PlaybackSpeedConfig
+import com.example.domain.SinsCalculationMode
 import com.example.domain.TasbihNumberUtils
 import com.example.domain.TasbihPresets
 import com.example.domain.TasbihSoundOption
@@ -53,7 +54,17 @@ data class StoredTasbihState(
     val healingSpotsRaw: String = "",
     val totalLifetimeCount: BigInteger = BigInteger.ZERO,
     val goodDeedsCount: BigInteger = BigInteger.ZERO,
-    val sinsCount: BigInteger = BigInteger.ZERO
+    val sinsCalculationMode: SinsCalculationMode = SinsCalculationMode.DEFINED_BALANCE,
+    val definedSinsInitialBalance: BigInteger = BigInteger.ZERO,
+    val sinsCount: BigInteger = BigInteger.ZERO,
+    val openSinsCounter: BigInteger = BigInteger.ZERO,
+    val currentGoalIstighfarCount: BigInteger = BigInteger.ZERO,
+    val totalIstighfarAllGoals: BigInteger = BigInteger.ZERO,
+    val directIstighfarAllGoals: BigInteger = BigInteger.ZERO,
+    val externalIstighfarAllGoals: BigInteger = BigInteger.ZERO,
+    val currentGoalSinsDecreased: BigInteger = BigInteger.ZERO,
+    val totalSinsDecreasedAllGoals: BigInteger = BigInteger.ZERO,
+    val goalHistoryRaw: String = ""
 )
 
 interface TasbihPreferences {
@@ -84,6 +95,20 @@ interface TasbihPreferences {
     suspend fun saveHealingSpotsRaw(raw: String)
     suspend fun saveGoodDeedsAndSins(goodDeedsCount: BigInteger, sinsCount: BigInteger)
     suspend fun saveSinsCount(sinsCount: BigInteger)
+    suspend fun saveSinsCalculationMode(mode: SinsCalculationMode)
+    suspend fun saveDefinedSinsBalance(initialBalance: BigInteger, remainingBalance: BigInteger)
+    suspend fun saveDeedsStats(
+        goodDeedsCount: BigInteger,
+        sinsCount: BigInteger,
+        openSinsCounter: BigInteger,
+        currentGoalIstighfarCount: BigInteger,
+        totalIstighfarAllGoals: BigInteger,
+        directIstighfarAllGoals: BigInteger,
+        externalIstighfarAllGoals: BigInteger,
+        currentGoalSinsDecreased: BigInteger,
+        totalSinsDecreasedAllGoals: BigInteger
+    )
+    suspend fun archiveGoalAndResetCurrentCount(goalHistoryRaw: String)
     suspend fun resetCurrentCountOnly()
     suspend fun restoreSnapshot(snapshot: StoredTasbihState)
 }
@@ -119,7 +144,17 @@ class DataStoreTasbihPreferences(
         val TOTAL_LIFETIME_COUNT = longPreferencesKey("total_lifetime_count")
         val TOTAL_LIFETIME_COUNT_BIG = stringPreferencesKey("total_lifetime_count_big")
         val GOOD_DEEDS_COUNT_BIG = stringPreferencesKey("good_deeds_count_big")
+        val SINS_CALCULATION_MODE = stringPreferencesKey("sins_calculation_mode")
+        val DEFINED_SINS_INITIAL_BALANCE_BIG = stringPreferencesKey("defined_sins_initial_balance_big")
         val SINS_COUNT_BIG = stringPreferencesKey("sins_count_big")
+        val OPEN_SINS_COUNTER_BIG = stringPreferencesKey("open_sins_counter_big")
+        val CURRENT_GOAL_ISTIGHFAR_BIG = stringPreferencesKey("current_goal_istighfar_big")
+        val TOTAL_ISTIGHFAR_ALL_GOALS_BIG = stringPreferencesKey("total_istighfar_all_goals_big")
+        val DIRECT_ISTIGHFAR_ALL_GOALS_BIG = stringPreferencesKey("direct_istighfar_all_goals_big")
+        val EXTERNAL_ISTIGHFAR_ALL_GOALS_BIG = stringPreferencesKey("external_istighfar_all_goals_big")
+        val CURRENT_GOAL_SINS_DECREASED_BIG = stringPreferencesKey("current_goal_sins_decreased_big")
+        val TOTAL_SINS_DECREASED_ALL_GOALS_BIG = stringPreferencesKey("total_sins_decreased_all_goals_big")
+        val GOAL_HISTORY_JSON = stringPreferencesKey("goal_history_json")
     }
 
     override val stateFlow: Flow<StoredTasbihState> = context.tasbihDataStore.data
@@ -175,8 +210,38 @@ class DataStoreTasbihPreferences(
                 totalLifetimeCount = lifetimeBig,
                 goodDeedsCount = TasbihNumberUtils.parseNonNegativeBigInteger(prefs[Keys.GOOD_DEEDS_COUNT_BIG])
                     ?: BigInteger.ZERO,
-                sinsCount = TasbihNumberUtils.parseSignedBigInteger(prefs[Keys.SINS_COUNT_BIG])
-                    ?: BigInteger.ZERO
+                sinsCalculationMode = SinsCalculationMode.fromId(prefs[Keys.SINS_CALCULATION_MODE]),
+                definedSinsInitialBalance = TasbihNumberUtils.parseNonNegativeBigInteger(
+                    prefs[Keys.DEFINED_SINS_INITIAL_BALANCE_BIG]
+                ) ?: (TasbihNumberUtils.parseSignedBigInteger(prefs[Keys.SINS_COUNT_BIG])
+                    ?: BigInteger.ZERO).max(BigInteger.ZERO),
+                sinsCount = (TasbihNumberUtils.parseSignedBigInteger(prefs[Keys.SINS_COUNT_BIG])
+                    ?: BigInteger.ZERO).max(BigInteger.ZERO),
+                openSinsCounter = TasbihNumberUtils.parseSignedBigInteger(prefs[Keys.OPEN_SINS_COUNTER_BIG])
+                    ?: BigInteger.ZERO,
+                currentGoalIstighfarCount = TasbihNumberUtils.parseNonNegativeBigInteger(prefs[Keys.CURRENT_GOAL_ISTIGHFAR_BIG])
+                    ?: BigInteger.ZERO,
+                totalIstighfarAllGoals = TasbihNumberUtils.parseNonNegativeBigInteger(prefs[Keys.TOTAL_ISTIGHFAR_ALL_GOALS_BIG])
+                    ?: (TasbihNumberUtils.parseNonNegativeBigInteger(prefs[Keys.GOOD_DEEDS_COUNT_BIG])
+                        ?.divide(BigInteger.TEN)
+                        ?: BigInteger.ZERO),
+                directIstighfarAllGoals = TasbihNumberUtils.parseNonNegativeBigInteger(prefs[Keys.DIRECT_ISTIGHFAR_ALL_GOALS_BIG])
+                    ?: run {
+                        val total = TasbihNumberUtils.parseNonNegativeBigInteger(prefs[Keys.TOTAL_ISTIGHFAR_ALL_GOALS_BIG])
+                            ?: (TasbihNumberUtils.parseNonNegativeBigInteger(prefs[Keys.GOOD_DEEDS_COUNT_BIG])
+                                ?.divide(BigInteger.TEN)
+                                ?: BigInteger.ZERO)
+                        val external = TasbihNumberUtils.parseNonNegativeBigInteger(prefs[Keys.EXTERNAL_ISTIGHFAR_ALL_GOALS_BIG])
+                            ?: BigInteger.ZERO
+                        total.subtract(external).max(BigInteger.ZERO)
+                    },
+                externalIstighfarAllGoals = TasbihNumberUtils.parseNonNegativeBigInteger(prefs[Keys.EXTERNAL_ISTIGHFAR_ALL_GOALS_BIG])
+                    ?: BigInteger.ZERO,
+                currentGoalSinsDecreased = TasbihNumberUtils.parseNonNegativeBigInteger(prefs[Keys.CURRENT_GOAL_SINS_DECREASED_BIG])
+                    ?: BigInteger.ZERO,
+                totalSinsDecreasedAllGoals = TasbihNumberUtils.parseNonNegativeBigInteger(prefs[Keys.TOTAL_SINS_DECREASED_ALL_GOALS_BIG])
+                    ?: BigInteger.ZERO,
+                goalHistoryRaw = prefs[Keys.GOAL_HISTORY_JSON] ?: ""
             )
         }
 
@@ -331,15 +396,68 @@ class DataStoreTasbihPreferences(
 
     override suspend fun saveGoodDeedsAndSins(goodDeedsCount: BigInteger, sinsCount: BigInteger) {
         val safeGood = if (goodDeedsCount >= BigInteger.ZERO) goodDeedsCount else BigInteger.ZERO
+        val safeSins = if (sinsCount >= BigInteger.ZERO) sinsCount else BigInteger.ZERO
         context.tasbihDataStore.edit { prefs ->
             prefs[Keys.GOOD_DEEDS_COUNT_BIG] = safeGood.toString()
-            prefs[Keys.SINS_COUNT_BIG] = sinsCount.toString()
+            prefs[Keys.SINS_COUNT_BIG] = safeSins.toString()
         }
     }
 
     override suspend fun saveSinsCount(sinsCount: BigInteger) {
+        val safeSins = if (sinsCount >= BigInteger.ZERO) sinsCount else BigInteger.ZERO
         context.tasbihDataStore.edit { prefs ->
-            prefs[Keys.SINS_COUNT_BIG] = sinsCount.toString()
+            prefs[Keys.SINS_COUNT_BIG] = safeSins.toString()
+        }
+    }
+
+    override suspend fun saveSinsCalculationMode(mode: SinsCalculationMode) {
+        context.tasbihDataStore.edit { prefs ->
+            prefs[Keys.SINS_CALCULATION_MODE] = mode.id
+        }
+    }
+
+    override suspend fun saveDefinedSinsBalance(
+        initialBalance: BigInteger,
+        remainingBalance: BigInteger
+    ) {
+        context.tasbihDataStore.edit { prefs ->
+            prefs[Keys.DEFINED_SINS_INITIAL_BALANCE_BIG] = initialBalance.max(BigInteger.ZERO).toString()
+            prefs[Keys.SINS_COUNT_BIG] = remainingBalance.max(BigInteger.ZERO).toString()
+        }
+    }
+
+    override suspend fun saveDeedsStats(
+        goodDeedsCount: BigInteger,
+        sinsCount: BigInteger,
+        openSinsCounter: BigInteger,
+        currentGoalIstighfarCount: BigInteger,
+        totalIstighfarAllGoals: BigInteger,
+        directIstighfarAllGoals: BigInteger,
+        externalIstighfarAllGoals: BigInteger,
+        currentGoalSinsDecreased: BigInteger,
+        totalSinsDecreasedAllGoals: BigInteger
+    ) {
+        context.tasbihDataStore.edit { prefs ->
+            prefs[Keys.GOOD_DEEDS_COUNT_BIG] = goodDeedsCount.max(BigInteger.ZERO).toString()
+            prefs[Keys.SINS_COUNT_BIG] = sinsCount.max(BigInteger.ZERO).toString()
+            prefs[Keys.OPEN_SINS_COUNTER_BIG] = openSinsCounter.toString()
+            prefs[Keys.CURRENT_GOAL_ISTIGHFAR_BIG] = currentGoalIstighfarCount.max(BigInteger.ZERO).toString()
+            prefs[Keys.TOTAL_ISTIGHFAR_ALL_GOALS_BIG] = totalIstighfarAllGoals.max(BigInteger.ZERO).toString()
+            prefs[Keys.DIRECT_ISTIGHFAR_ALL_GOALS_BIG] = directIstighfarAllGoals.max(BigInteger.ZERO).toString()
+            prefs[Keys.EXTERNAL_ISTIGHFAR_ALL_GOALS_BIG] = externalIstighfarAllGoals.max(BigInteger.ZERO).toString()
+            prefs[Keys.CURRENT_GOAL_SINS_DECREASED_BIG] = currentGoalSinsDecreased.max(BigInteger.ZERO).toString()
+            prefs[Keys.TOTAL_SINS_DECREASED_ALL_GOALS_BIG] = totalSinsDecreasedAllGoals.max(BigInteger.ZERO).toString()
+        }
+    }
+
+    override suspend fun archiveGoalAndResetCurrentCount(goalHistoryRaw: String) {
+        context.tasbihDataStore.edit { prefs ->
+            prefs[Keys.CURRENT_COUNT_BIG] = "0"
+            prefs[Keys.CURRENT_COUNT] = 0
+            prefs[Keys.HEALING_SPOTS_RAW] = ""
+            prefs[Keys.CURRENT_GOAL_ISTIGHFAR_BIG] = "0"
+            prefs[Keys.CURRENT_GOAL_SINS_DECREASED_BIG] = "0"
+            prefs[Keys.GOAL_HISTORY_JSON] = goalHistoryRaw
         }
     }
 
@@ -348,6 +466,8 @@ class DataStoreTasbihPreferences(
             prefs[Keys.CURRENT_COUNT_BIG] = "0"
             prefs[Keys.CURRENT_COUNT] = 0
             prefs[Keys.HEALING_SPOTS_RAW] = ""
+            prefs[Keys.CURRENT_GOAL_ISTIGHFAR_BIG] = "0"
+            prefs[Keys.CURRENT_GOAL_SINS_DECREASED_BIG] = "0"
         }
     }
 
@@ -382,12 +502,18 @@ class DataStoreTasbihPreferences(
             prefs[Keys.HEALING_SPOTS_RAW] = snapshot.healingSpotsRaw
             prefs[Keys.TOTAL_LIFETIME_COUNT_BIG] = safeLifetime.toString()
             prefs[Keys.TOTAL_LIFETIME_COUNT] = TasbihNumberUtils.toSafeLongClamped(safeLifetime, 0L)
-            prefs[Keys.GOOD_DEEDS_COUNT_BIG] = if (snapshot.goodDeedsCount >= BigInteger.ZERO) {
-                snapshot.goodDeedsCount.toString()
-            } else {
-                "0"
-            }
-            prefs[Keys.SINS_COUNT_BIG] = snapshot.sinsCount.toString()
+            prefs[Keys.GOOD_DEEDS_COUNT_BIG] = snapshot.goodDeedsCount.max(BigInteger.ZERO).toString()
+            prefs[Keys.SINS_CALCULATION_MODE] = snapshot.sinsCalculationMode.id
+            prefs[Keys.DEFINED_SINS_INITIAL_BALANCE_BIG] = snapshot.definedSinsInitialBalance.max(BigInteger.ZERO).toString()
+            prefs[Keys.SINS_COUNT_BIG] = snapshot.sinsCount.max(BigInteger.ZERO).toString()
+            prefs[Keys.OPEN_SINS_COUNTER_BIG] = snapshot.openSinsCounter.toString()
+            prefs[Keys.CURRENT_GOAL_ISTIGHFAR_BIG] = snapshot.currentGoalIstighfarCount.max(BigInteger.ZERO).toString()
+            prefs[Keys.TOTAL_ISTIGHFAR_ALL_GOALS_BIG] = snapshot.totalIstighfarAllGoals.max(BigInteger.ZERO).toString()
+            prefs[Keys.DIRECT_ISTIGHFAR_ALL_GOALS_BIG] = snapshot.directIstighfarAllGoals.max(BigInteger.ZERO).toString()
+            prefs[Keys.EXTERNAL_ISTIGHFAR_ALL_GOALS_BIG] = snapshot.externalIstighfarAllGoals.max(BigInteger.ZERO).toString()
+            prefs[Keys.CURRENT_GOAL_SINS_DECREASED_BIG] = snapshot.currentGoalSinsDecreased.max(BigInteger.ZERO).toString()
+            prefs[Keys.TOTAL_SINS_DECREASED_ALL_GOALS_BIG] = snapshot.totalSinsDecreasedAllGoals.max(BigInteger.ZERO).toString()
+            prefs[Keys.GOAL_HISTORY_JSON] = snapshot.goalHistoryRaw
         }
     }
 }

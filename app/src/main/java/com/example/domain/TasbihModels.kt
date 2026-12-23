@@ -441,6 +441,8 @@ sealed interface ActiveSheet {
     data object ClearHistoryConfirm : ActiveSheet
     data object ExternalDhikrAdd : ActiveSheet
     data object ExternalDhikrHistory : ActiveSheet
+    data object GoodDeedsDetails : ActiveSheet
+    data object SinsDetails : ActiveSheet
     data class EditDhikr(val item: DhikrConfigEntity) : ActiveSheet
     data class DeleteDhikrConfirm(val item: DhikrConfigEntity) : ActiveSheet
 }
@@ -452,10 +454,194 @@ data class ExternalAdditionEvent(
     val addedAmount: BigInteger
 )
 
+data class GoalDeedsSummary(
+    val dhikrText: String,
+    val targetCountText: String,
+    val istighfarCountText: String,
+    val goodDeedsText: String,
+    val sinsDecreasedText: String,
+    val completedAtMillis: Long
+) {
+    val targetCountBig: BigInteger
+        get() = TasbihNumberUtils.parsePositiveBigInteger(targetCountText) ?: BigInteger.ONE
+
+    val istighfarCountBig: BigInteger
+        get() = TasbihNumberUtils.parseNonNegativeBigInteger(istighfarCountText) ?: BigInteger.ZERO
+
+    val goodDeedsBig: BigInteger
+        get() = TasbihNumberUtils.parseNonNegativeBigInteger(goodDeedsText) ?: BigInteger.ZERO
+
+    val sinsDecreasedBig: BigInteger
+        get() = TasbihNumberUtils.parseNonNegativeBigInteger(sinsDecreasedText) ?: BigInteger.ZERO
+
+    companion object {
+        const val MAX_HISTORY_ITEMS = 50
+
+        fun serializeList(items: List<GoalDeedsSummary>): String {
+            val arr = org.json.JSONArray()
+            items.take(MAX_HISTORY_ITEMS).forEach { item ->
+                arr.put(org.json.JSONObject().apply {
+                    put("dhikrText", item.dhikrText)
+                    put("targetCountText", item.targetCountText)
+                    put("istighfarCountText", item.istighfarCountText)
+                    put("goodDeedsText", item.goodDeedsText)
+                    put("sinsDecreasedText", item.sinsDecreasedText)
+                    put("completedAtMillis", item.completedAtMillis)
+                })
+            }
+            return arr.toString()
+        }
+
+        fun parseList(raw: String?): List<GoalDeedsSummary> {
+            if (raw.isNullOrBlank()) return emptyList()
+            return try {
+                val arr = org.json.JSONArray(raw)
+                val out = ArrayList<GoalDeedsSummary>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    out.add(
+                        GoalDeedsSummary(
+                            dhikrText = obj.optString("dhikrText", TasbihPresets.DEFAULT_DHIKR),
+                            targetCountText = obj.optString("targetCountText", "100"),
+                            istighfarCountText = obj.optString("istighfarCountText", "0"),
+                            goodDeedsText = obj.optString("goodDeedsText", "0"),
+                            sinsDecreasedText = obj.optString("sinsDecreasedText", "0"),
+                            completedAtMillis = obj.optLong("completedAtMillis", 0L)
+                        )
+                    )
+                }
+                out
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+    }
+}
+
 object GoodDeedsConfig {
     const val GOOD_DEEDS_PER_ISTIGHFAR = 10L
     const val SINS_DECREASE_PER_ISTIGHFAR = 1L
     val SYMBOLIC_SINS_PRESETS: List<Int> = listOf(0, 33, 100, 500, 1000)
+}
+
+enum class SinsCalculationMode(val id: String) {
+    DEFINED_BALANCE("defined_balance"),
+    OPEN_DECREMENT("open_decrement");
+
+    companion object {
+        fun fromId(id: String?): SinsCalculationMode =
+            entries.firstOrNull { it.id == id } ?: DEFINED_BALANCE
+    }
+}
+
+enum class DhikrSource(val id: String) {
+    DIRECT("direct"),
+    EXTERNAL("external")
+}
+
+data class DeedsUpdateResult(
+    val isIstighfar: Boolean,
+    val addedGoodDeeds: BigInteger,
+    val decreasedSins: BigInteger,
+    val updatedGoodDeeds: BigInteger,
+    val updatedSins: BigInteger,
+    val updatedOpenSinsCounter: BigInteger,
+    val updatedCurrentGoalIstighfar: BigInteger,
+    val updatedTotalIstighfar: BigInteger,
+    val updatedDirectIstighfar: BigInteger,
+    val updatedExternalIstighfar: BigInteger,
+    val updatedCurrentGoalSinsDecreased: BigInteger,
+    val updatedTotalSinsDecreased: BigInteger,
+    val shouldTickGoodDeeds: Boolean,
+    val shouldTickSins: Boolean
+)
+
+/**
+ * Single source of truth for applying symbolic good deeds and sins updates
+ * across direct manual taps, auto-play ticks, and confirmed external dhikr additions.
+ *
+ * Dual sins modes remain strictly independent:
+ * - [SinsCalculationMode.DEFINED_BALANCE]: decrements [TasbihUiState.sinsCount] floored at 0;
+ *   never mutates [TasbihUiState.openSinsCounter].
+ * - [SinsCalculationMode.OPEN_DECREMENT]: decrements [TasbihUiState.openSinsCounter] with no
+ *   lower bound (0, -1, -2, ...); never mutates [TasbihUiState.sinsCount].
+ */
+object DhikrDeedsCalculator {
+    fun apply(
+        state: TasbihUiState,
+        dhikrText: String,
+        amount: BigInteger,
+        source: DhikrSource
+    ): DeedsUpdateResult {
+        val safeSins = state.sinsCount.max(BigInteger.ZERO)
+        val safeOpenSins = state.openSinsCounter
+        val isIstighfar = amount > BigInteger.ZERO && TasbihStatisticsCalculator.isIstighfar(dhikrText)
+        if (!isIstighfar) {
+            return DeedsUpdateResult(
+                isIstighfar = false,
+                addedGoodDeeds = BigInteger.ZERO,
+                decreasedSins = BigInteger.ZERO,
+                updatedGoodDeeds = state.goodDeedsCount,
+                updatedSins = safeSins,
+                updatedOpenSinsCounter = safeOpenSins,
+                updatedCurrentGoalIstighfar = state.currentGoalIstighfarCount,
+                updatedTotalIstighfar = state.totalIstighfarAllGoals,
+                updatedDirectIstighfar = state.directIstighfarAllGoals,
+                updatedExternalIstighfar = state.externalIstighfarAllGoals,
+                updatedCurrentGoalSinsDecreased = state.currentGoalSinsDecreased,
+                updatedTotalSinsDecreased = state.totalSinsDecreasedAllGoals,
+                shouldTickGoodDeeds = false,
+                shouldTickSins = false
+            )
+        }
+
+        val addedGoodDeeds = amount.multiply(BigInteger.valueOf(GoodDeedsConfig.GOOD_DEEDS_PER_ISTIGHFAR))
+        val sinUnitsRequested = amount.multiply(BigInteger.valueOf(GoodDeedsConfig.SINS_DECREASE_PER_ISTIGHFAR))
+
+        val decreasedSins: BigInteger
+        val updatedSins: BigInteger
+        val updatedOpenSins: BigInteger
+        when (state.sinsCalculationMode) {
+            SinsCalculationMode.DEFINED_BALANCE -> {
+                decreasedSins = sinUnitsRequested.min(safeSins)
+                updatedSins = safeSins.subtract(decreasedSins).max(BigInteger.ZERO)
+                updatedOpenSins = safeOpenSins
+            }
+            SinsCalculationMode.OPEN_DECREMENT -> {
+                decreasedSins = sinUnitsRequested
+                updatedSins = safeSins
+                updatedOpenSins = safeOpenSins.subtract(sinUnitsRequested)
+            }
+        }
+
+        val updatedDirect = if (source == DhikrSource.DIRECT) {
+            state.directIstighfarAllGoals.add(amount)
+        } else {
+            state.directIstighfarAllGoals
+        }
+        val updatedExternal = if (source == DhikrSource.EXTERNAL) {
+            state.externalIstighfarAllGoals.add(amount)
+        } else {
+            state.externalIstighfarAllGoals
+        }
+
+        return DeedsUpdateResult(
+            isIstighfar = true,
+            addedGoodDeeds = addedGoodDeeds,
+            decreasedSins = decreasedSins,
+            updatedGoodDeeds = state.goodDeedsCount.add(addedGoodDeeds),
+            updatedSins = updatedSins,
+            updatedOpenSinsCounter = updatedOpenSins,
+            updatedCurrentGoalIstighfar = state.currentGoalIstighfarCount.add(amount),
+            updatedTotalIstighfar = state.totalIstighfarAllGoals.add(amount),
+            updatedDirectIstighfar = updatedDirect,
+            updatedExternalIstighfar = updatedExternal,
+            updatedCurrentGoalSinsDecreased = state.currentGoalSinsDecreased.add(decreasedSins),
+            updatedTotalSinsDecreased = state.totalSinsDecreasedAllGoals.add(decreasedSins),
+            shouldTickGoodDeeds = true,
+            shouldTickSins = decreasedSins > BigInteger.ZERO
+        )
+    }
 }
 
 object TasbihPresets {
@@ -508,9 +694,20 @@ data class TasbihUiState(
     val ttsAvailable: Boolean = true,
     val totalLifetimeCount: BigInteger = BigInteger.ZERO,
     val goodDeedsCount: BigInteger = BigInteger.ZERO,
+    val sinsCalculationMode: SinsCalculationMode = SinsCalculationMode.DEFINED_BALANCE,
+    val definedSinsInitialBalance: BigInteger = BigInteger.ZERO,
     val sinsCount: BigInteger = BigInteger.ZERO,
+    val openSinsCounter: BigInteger = BigInteger.ZERO,
+    val currentGoalIstighfarCount: BigInteger = BigInteger.ZERO,
+    val totalIstighfarAllGoals: BigInteger = BigInteger.ZERO,
+    val directIstighfarAllGoals: BigInteger = BigInteger.ZERO,
+    val externalIstighfarAllGoals: BigInteger = BigInteger.ZERO,
+    val currentGoalSinsDecreased: BigInteger = BigInteger.ZERO,
+    val totalSinsDecreasedAllGoals: BigInteger = BigInteger.ZERO,
+    val goalHistory: List<GoalDeedsSummary> = emptyList(),
     val goodDeedsTick: Long = 0L,
     val sinsTick: Long = 0L,
+    val settingsScrollToSinsTrigger: Long = 0L,
     val healingSpots: List<HeartImpactSpot> = emptyList(),
     val pendingBeadDrops: List<ActiveBeadDrop> = emptyList(),
     val dhikrItems: List<DhikrConfigEntity> = emptyList(),
@@ -531,6 +728,14 @@ data class TasbihUiState(
     val statusMessage: String? = null,
     val isLoaded: Boolean = false
 ) {
+    val displayedSinsValue: BigInteger
+        get() = when (sinsCalculationMode) {
+            SinsCalculationMode.DEFINED_BALANCE -> sinsCount.max(BigInteger.ZERO)
+            SinsCalculationMode.OPEN_DECREMENT -> openSinsCounter
+        }
+
+    val currentGoalGoodDeeds: BigInteger
+        get() = currentGoalIstighfarCount.multiply(BigInteger.valueOf(GoodDeedsConfig.GOOD_DEEDS_PER_ISTIGHFAR))
     val safeTarget: BigInteger
         get() = if (targetCount > BigInteger.ZERO) targetCount else BigInteger.ONE
 

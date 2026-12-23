@@ -14,6 +14,7 @@ import com.example.domain.HeartPosition
 import com.example.domain.HeartSpotDistributor
 import com.example.domain.HeartStage
 import com.example.domain.PlaybackSpeed
+import com.example.domain.SinsCalculationMode
 import com.example.domain.TasbihNumberUtils
 import com.example.domain.TasbihPresets
 import com.example.domain.TasbihUiState
@@ -84,13 +85,61 @@ private class BigTargetFakeRepository(
     override suspend fun saveGoodDeedsAndSins(goodDeedsCount: BigInteger, sinsCount: BigInteger) {
         storedFlow.value = storedFlow.value.copy(
             goodDeedsCount = goodDeedsCount.max(BigInteger.ZERO),
-            sinsCount = sinsCount
+            sinsCount = sinsCount.max(BigInteger.ZERO)
         )
     }
 
     override suspend fun saveSinsCount(sinsCount: BigInteger) {
         storedFlow.value = storedFlow.value.copy(
-            sinsCount = sinsCount
+            sinsCount = sinsCount.max(BigInteger.ZERO)
+        )
+    }
+
+    override suspend fun saveSinsCalculationMode(mode: SinsCalculationMode) {
+        storedFlow.value = storedFlow.value.copy(sinsCalculationMode = mode)
+    }
+
+    override suspend fun saveDefinedSinsBalance(
+        initialBalance: BigInteger,
+        remainingBalance: BigInteger
+    ) {
+        storedFlow.value = storedFlow.value.copy(
+            definedSinsInitialBalance = initialBalance.max(BigInteger.ZERO),
+            sinsCount = remainingBalance.max(BigInteger.ZERO)
+        )
+    }
+
+    override suspend fun saveDeedsStats(
+        goodDeedsCount: BigInteger,
+        sinsCount: BigInteger,
+        openSinsCounter: BigInteger,
+        currentGoalIstighfarCount: BigInteger,
+        totalIstighfarAllGoals: BigInteger,
+        directIstighfarAllGoals: BigInteger,
+        externalIstighfarAllGoals: BigInteger,
+        currentGoalSinsDecreased: BigInteger,
+        totalSinsDecreasedAllGoals: BigInteger
+    ) {
+        storedFlow.value = storedFlow.value.copy(
+            goodDeedsCount = goodDeedsCount.max(BigInteger.ZERO),
+            sinsCount = sinsCount.max(BigInteger.ZERO),
+            openSinsCounter = openSinsCounter,
+            currentGoalIstighfarCount = currentGoalIstighfarCount.max(BigInteger.ZERO),
+            totalIstighfarAllGoals = totalIstighfarAllGoals.max(BigInteger.ZERO),
+            directIstighfarAllGoals = directIstighfarAllGoals.max(BigInteger.ZERO),
+            externalIstighfarAllGoals = externalIstighfarAllGoals.max(BigInteger.ZERO),
+            currentGoalSinsDecreased = currentGoalSinsDecreased.max(BigInteger.ZERO),
+            totalSinsDecreasedAllGoals = totalSinsDecreasedAllGoals.max(BigInteger.ZERO)
+        )
+    }
+
+    override suspend fun archiveGoalAndResetCurrentCount(goalHistoryRaw: String) {
+        storedFlow.value = storedFlow.value.copy(
+            currentCount = BigInteger.ZERO,
+            healingSpotsRaw = "",
+            currentGoalIstighfarCount = BigInteger.ZERO,
+            currentGoalSinsDecreased = BigInteger.ZERO,
+            goalHistoryRaw = goalHistoryRaw
         )
     }
 
@@ -129,7 +178,12 @@ private class BigTargetFakeRepository(
         storedFlow.value = storedFlow.value.copy(healingSpotsRaw = raw)
     }
     override suspend fun resetCurrentCountOnly() {
-        storedFlow.value = storedFlow.value.copy(currentCount = BigInteger.ZERO, healingSpotsRaw = "")
+        storedFlow.value = storedFlow.value.copy(
+            currentCount = BigInteger.ZERO,
+            healingSpotsRaw = "",
+            currentGoalIstighfarCount = BigInteger.ZERO,
+            currentGoalSinsDecreased = BigInteger.ZERO
+        )
     }
     override suspend fun recordCompletedWird(dhikrText: String, count: BigInteger, targetCount: BigInteger) {
         sessionsFlow.value = listOf(

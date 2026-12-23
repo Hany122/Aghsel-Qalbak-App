@@ -102,6 +102,10 @@ import com.example.domain.HeartAppearanceDefaults
 import com.example.domain.HeartPosition
 import com.example.domain.PlaybackSpeed
 import com.example.domain.PlaybackSpeedConfig
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import com.example.domain.SinsCalculationMode
 import com.example.domain.TasbihSoundOption
 import com.example.domain.TasbihNumberUtils
 import com.example.domain.TasbihPresets
@@ -667,7 +671,11 @@ fun SettingsSheet(
     isNightModeEnabled: Boolean,
     heartScale: Float,
     heartPosition: HeartPosition,
+    sinsCalculationMode: SinsCalculationMode = SinsCalculationMode.DEFINED_BALANCE,
+    definedSinsInitialBalance: BigInteger = BigInteger.ZERO,
     sinsCount: BigInteger = BigInteger.ZERO,
+    openSinsCounter: BigInteger = BigInteger.ZERO,
+    scrollToSinsTrigger: Long = 0L,
     continueAfterTarget: Boolean,
     isDhikrVoiceEnabled: Boolean,
     isIstighfarChantEnabled: Boolean,
@@ -688,6 +696,7 @@ fun SettingsSheet(
     onChangeHeartScale: (Float) -> Unit,
     onResetHeartScale: () -> Unit,
     onSelectHeartPosition: (HeartPosition) -> Unit,
+    onSetSinsCalculationMode: (SinsCalculationMode) -> Unit = {},
     onSetSymbolicSinsBalance: (String) -> Boolean = { false },
     onToggleContinueAfterTarget: () -> Unit,
     onToggleDhikrVoice: () -> Unit,
@@ -701,6 +710,14 @@ fun SettingsSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scrollState = rememberScrollState()
+    var sinsCardOffsetY by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(scrollToSinsTrigger, sinsCardOffsetY) {
+        if (scrollToSinsTrigger > 0L && sinsCardOffsetY > 0) {
+            scrollState.animateScrollTo(sinsCardOffsetY)
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -712,7 +729,7 @@ fun SettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1375,8 +1392,15 @@ fun SettingsSheet(
                 }
             }
 
-            // Optional symbolic starting sins balance card (motivational indicator only).
-            var sinsInput by remember(sinsCount) { mutableStateOf(sinsCount.toString()) }
+            // Symbolic sins calculation mode & settings section (motivational indicator only).
+            var sinsInput by remember(definedSinsInitialBalance, sinsCount) {
+                val initial = if (definedSinsInitialBalance > BigInteger.ZERO) {
+                    definedSinsInitialBalance
+                } else {
+                    sinsCount
+                }
+                mutableStateOf(initial.toString())
+            }
             var sinsError by remember { mutableStateOf(false) }
             Surface(
                 shape = RoundedCornerShape(18.dp),
@@ -1384,6 +1408,9 @@ fun SettingsSheet(
                 border = BorderStroke(1.dp, PureRuby.copy(alpha = 0.40f)),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        sinsCardOffsetY = coords.positionInParent().y.toInt()
+                    }
                     .testTag("sins_settings_card")
             ) {
                 Column(
@@ -1400,85 +1427,200 @@ fun SettingsSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = MutedSilver
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+
+                    Text(
+                        text = stringResource(R.string.sins_mode_label),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = SoftMoonGold
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        GoodDeedsConfig.SYMBOLIC_SINS_PRESETS.forEach { preset ->
-                            val isSelected = sinsCount == BigInteger.valueOf(preset.toLong())
-                            OutlinedButton(
-                                onClick = {
-                                    sinsInput = preset.toString()
-                                    sinsError = false
-                                    onSetSymbolicSinsBalance(preset.toString())
+                        val isDefinedSelected = sinsCalculationMode == SinsCalculationMode.DEFINED_BALANCE
+                        val isOpenSelected = sinsCalculationMode == SinsCalculationMode.OPEN_DECREMENT
+
+                        OutlinedButton(
+                            onClick = { onSetSinsCalculationMode(SinsCalculationMode.DEFINED_BALANCE) },
+                            border = BorderStroke(
+                                1.2.dp,
+                                if (isDefinedSelected) PureRuby else SubtleBorder
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (isDefinedSelected) PureRuby.copy(alpha = 0.16f) else Color.Transparent,
+                                contentColor = if (isDefinedSelected) SoftDanger else MutedSilver
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("sins_mode_defined_balance_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.sins_mode_defined_balance),
+                                fontFamily = ReadexProFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = { onSetSinsCalculationMode(SinsCalculationMode.OPEN_DECREMENT) },
+                            border = BorderStroke(
+                                1.2.dp,
+                                if (isOpenSelected) PureRuby else SubtleBorder
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (isOpenSelected) PureRuby.copy(alpha = 0.16f) else Color.Transparent,
+                                contentColor = if (isOpenSelected) SoftDanger else MutedSilver
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("sins_mode_open_decrement_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.sins_mode_open_decrement),
+                                fontFamily = ReadexProFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.5.sp
+                            )
+                        }
+                    }
+
+                    if (sinsCalculationMode == SinsCalculationMode.DEFINED_BALANCE) {
+                        Text(
+                            text = stringResource(R.string.sins_mode_defined_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MutedSilver
+                        )
+                        Text(
+                            text = stringResource(R.string.label_sins_initial_balance),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = PearlWhite
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            GoodDeedsConfig.SYMBOLIC_SINS_PRESETS.forEach { preset ->
+                                val isSelected = sinsCount == BigInteger.valueOf(preset.toLong())
+                                OutlinedButton(
+                                    onClick = {
+                                        sinsInput = preset.toString()
+                                        sinsError = false
+                                        onSetSymbolicSinsBalance(preset.toString())
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSelected) PureRuby else SubtleBorder
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("sins_preset_$preset")
+                                ) {
+                                    Text(
+                                        text = TasbihNumberUtils.formatWithGrouping(BigInteger.valueOf(preset.toLong())),
+                                        color = if (isSelected) SoftDanger else MutedSilver,
+                                        fontFamily = ReadexProFontFamily,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedTextField(
+                                value = sinsInput,
+                                onValueChange = { raw ->
+                                    sinsInput = TasbihNumberUtils.filterNumericInput(raw)
+                                    if (sinsError) sinsError = false
                                 },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isSelected) PureRuby else SubtleBorder
+                                label = { Text(stringResource(R.string.label_sins_input_hint)) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                isError = sinsError,
+                                colors = outlinedTextFieldColors(),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("sins_balance_input")
+                            )
+                            Button(
+                                onClick = {
+                                    val applied = onSetSymbolicSinsBalance(sinsInput)
+                                    sinsError = !applied
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ChampagneGold,
+                                    contentColor = NightVoid
                                 ),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
-                                    .testTag("sins_preset_$preset")
+                                    .testTag("apply_sins_balance_button")
                             ) {
                                 Text(
-                                    text = TasbihNumberUtils.formatWithGrouping(BigInteger.valueOf(preset.toLong())),
-                                    color = if (isSelected) SoftDanger else MutedSilver,
-                                    fontFamily = ReadexProFontFamily,
-                                    fontWeight = FontWeight.SemiBold,
+                                    text = stringResource(R.string.action_apply_sins_balance),
+                                    fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp
                                 )
                             }
                         }
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        OutlinedTextField(
-                            value = sinsInput,
-                            onValueChange = { raw ->
-                                sinsInput = TasbihNumberUtils.filterNumericInput(raw)
-                                if (sinsError) sinsError = false
-                            },
-                            label = { Text(stringResource(R.string.label_sins_input_hint)) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            isError = sinsError,
-                            colors = outlinedTextFieldColors(),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("sins_balance_input")
-                        )
-                        Button(
-                            onClick = {
-                                val applied = onSetSymbolicSinsBalance(sinsInput)
-                                sinsError = !applied
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ChampagneGold,
-                                contentColor = NightVoid
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("apply_sins_balance_button")
-                        ) {
+                        if (sinsError) {
                             Text(
-                                text = stringResource(R.string.action_apply_sins_balance),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp
+                                text = stringResource(R.string.error_invalid_sins_balance),
+                                color = SoftDanger,
+                                style = MaterialTheme.typography.bodySmall
                             )
                         }
-                    }
-                    if (sinsError) {
-                        Text(
-                            text = stringResource(R.string.error_invalid_sins_balance),
-                            color = SoftDanger,
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = NightVoid.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, SubtleBorder.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("open_sins_mode_info_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.sins_mode_open_desc),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MutedSilver
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.label_current_open_value),
+                                        fontFamily = ReadexProFontFamily,
+                                        fontSize = 12.5.sp,
+                                        color = PearlWhite.copy(alpha = 0.90f)
+                                    )
+                                    Text(
+                                        text = TasbihNumberUtils.formatWithGrouping(openSinsCounter),
+                                        fontFamily = ReadexProFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 16.sp,
+                                        color = SoftDanger,
+                                        modifier = Modifier.testTag("settings_open_sins_value")
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

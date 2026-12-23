@@ -10,14 +10,19 @@ import com.example.data.local.effectiveTargetBig
 import com.example.data.repository.TasbihRepository
 import com.example.domain.ActiveSheet
 import com.example.domain.CompletionPhase
+import com.example.domain.DeedsUpdateResult
+import com.example.domain.DhikrDeedsCalculator
+import com.example.domain.DhikrSource
 import com.example.domain.ExternalAdditionEvent
 import com.example.domain.GoodDeedsConfig
+import com.example.domain.GoalDeedsSummary
 import com.example.domain.HeartAppearanceDefaults
 import com.example.domain.HeartImpactSpot
 import com.example.domain.HeartPosition
 import com.example.domain.HeartSpotDistributor
 import com.example.domain.PlaybackSpeed
 import com.example.domain.PlaybackSpeedConfig
+import com.example.domain.SinsCalculationMode
 import com.example.domain.StatsPeriod
 import com.example.domain.TasbihNumberUtils
 import com.example.domain.TasbihSoundOption
@@ -51,6 +56,24 @@ class TasbihViewModel(
     private var nextExternalEventId = 1L
     private var nextExternalCelebrationTrigger = 1L
     private val submittedExternalOperationIds = LinkedHashSet<String>()
+    private val processedDeedsOperationIds = LinkedHashSet<String>()
+    private var nextSettingsScrollToSinsTrigger = 1L
+
+    private fun registerDeedsOperation(operationId: String): Boolean {
+        val cleanId = operationId.trim()
+        if (cleanId.isEmpty() || cleanId in processedDeedsOperationIds) {
+            return false
+        }
+        processedDeedsOperationIds.add(cleanId)
+        if (processedDeedsOperationIds.size > 512) {
+            val iterator = processedDeedsOperationIds.iterator()
+            if (iterator.hasNext()) {
+                iterator.next()
+                iterator.remove()
+            }
+        }
+        return true
+    }
 
     init {
         restorePersistedState()
@@ -102,8 +125,18 @@ class TasbihViewModel(
                     customAudioName = saved.customAudioName,
                     healingSpots = restoredSpots,
                     totalLifetimeCount = saved.totalLifetimeCount,
-                    goodDeedsCount = saved.goodDeedsCount,
-                    sinsCount = saved.sinsCount,
+                    goodDeedsCount = saved.goodDeedsCount.max(BigInteger.ZERO),
+                    sinsCalculationMode = saved.sinsCalculationMode,
+                    definedSinsInitialBalance = saved.definedSinsInitialBalance.max(BigInteger.ZERO),
+                    sinsCount = saved.sinsCount.max(BigInteger.ZERO),
+                    openSinsCounter = saved.openSinsCounter,
+                    currentGoalIstighfarCount = saved.currentGoalIstighfarCount.max(BigInteger.ZERO),
+                    totalIstighfarAllGoals = saved.totalIstighfarAllGoals.max(BigInteger.ZERO),
+                    directIstighfarAllGoals = saved.directIstighfarAllGoals.max(BigInteger.ZERO),
+                    externalIstighfarAllGoals = saved.externalIstighfarAllGoals.max(BigInteger.ZERO),
+                    currentGoalSinsDecreased = saved.currentGoalSinsDecreased.max(BigInteger.ZERO),
+                    totalSinsDecreasedAllGoals = saved.totalSinsDecreasedAllGoals.max(BigInteger.ZERO),
+                    goalHistory = GoalDeedsSummary.parseList(saved.goalHistoryRaw),
                     statistics = stats,
                     isLoaded = true
                 )
@@ -183,8 +216,8 @@ class TasbihViewModel(
         soundOption = state.tasbihSoundOption
     )
 
-    fun incrementManual() {
-        incrementInternal(fromAutoPlay = false)
+    fun incrementManual(operationId: String = UUID.randomUUID().toString()) {
+        incrementInternal(fromAutoPlay = false, operationId = operationId)
     }
 
     fun decrementManual() {
@@ -227,7 +260,25 @@ class TasbihViewModel(
         }
     }
 
-    private fun incrementInternal(fromAutoPlay: Boolean) {
+    private suspend fun persistDeedsUpdate(result: DeedsUpdateResult) {
+        if (!result.isIstighfar) return
+        repository.saveDeedsStats(
+            goodDeedsCount = result.updatedGoodDeeds,
+            sinsCount = result.updatedSins,
+            openSinsCounter = result.updatedOpenSinsCounter,
+            currentGoalIstighfarCount = result.updatedCurrentGoalIstighfar,
+            totalIstighfarAllGoals = result.updatedTotalIstighfar,
+            directIstighfarAllGoals = result.updatedDirectIstighfar,
+            externalIstighfarAllGoals = result.updatedExternalIstighfar,
+            currentGoalSinsDecreased = result.updatedCurrentGoalSinsDecreased,
+            totalSinsDecreasedAllGoals = result.updatedTotalSinsDecreased
+        )
+    }
+
+    private fun incrementInternal(
+        fromAutoPlay: Boolean,
+        operationId: String = UUID.randomUUID().toString()
+    ) {
         var newCount = BigInteger.ZERO
         var newLifetime = BigInteger.ZERO
         var target = BigInteger.valueOf(100L)
@@ -235,12 +286,13 @@ class TasbihViewModel(
         var reachedNow = false
         var options: AudioPlaybackOptions? = null
         var updatedSpots: List<HeartImpactSpot> = emptyList()
-        var isIstighfarTick = false
-        var updatedGoodDeeds = BigInteger.ZERO
-        var updatedSins = BigInteger.ZERO
+        var deedsUpdate: DeedsUpdateResult? = null
 
         // Pause further increments on the completed wird while the full celebration plays.
         if (_uiState.value.completionPhase == CompletionPhase.CELEBRATION) {
+            return
+        }
+        if (!registerDeedsOperation(operationId)) {
             return
         }
 
@@ -250,21 +302,13 @@ class TasbihViewModel(
             target = state.safeTarget
             dhikr = state.selectedDhikr
             options = currentAudioOptions(state)
-            isIstighfarTick = TasbihStatisticsCalculator.isIstighfar(dhikr)
-
-            val goodDeedsDelta = BigInteger.valueOf(GoodDeedsConfig.GOOD_DEEDS_PER_ISTIGHFAR)
-            updatedGoodDeeds = if (isIstighfarTick) {
-                state.goodDeedsCount.add(goodDeedsDelta)
-            } else {
-                state.goodDeedsCount
-            }
-            updatedSins = if (isIstighfarTick) {
-                state.sinsCount.subtract(BigInteger.valueOf(GoodDeedsConfig.SINS_DECREASE_PER_ISTIGHFAR))
-            } else {
-                state.sinsCount
-            }
-            val nextGoodDeedsTick = if (isIstighfarTick) state.goodDeedsTick + 1L else state.goodDeedsTick
-            val nextSinsTick = if (isIstighfarTick) state.sinsTick + 1L else state.sinsTick
+            val result = DhikrDeedsCalculator.apply(
+                state = state,
+                dhikrText = dhikr,
+                amount = BigInteger.ONE,
+                source = DhikrSource.DIRECT
+            )
+            deedsUpdate = result
 
             val shouldAddPermanentRegion = if (target <= TasbihNumberUtils.BIG_240) {
                 state.healingSpots.size < 240
@@ -304,10 +348,17 @@ class TasbihViewModel(
             state.copy(
                 currentCount = newCount,
                 totalLifetimeCount = newLifetime,
-                goodDeedsCount = updatedGoodDeeds,
-                sinsCount = updatedSins,
-                goodDeedsTick = nextGoodDeedsTick,
-                sinsTick = nextSinsTick,
+                goodDeedsCount = result.updatedGoodDeeds,
+                sinsCount = result.updatedSins,
+                openSinsCounter = result.updatedOpenSinsCounter,
+                currentGoalIstighfarCount = result.updatedCurrentGoalIstighfar,
+                totalIstighfarAllGoals = result.updatedTotalIstighfar,
+                directIstighfarAllGoals = result.updatedDirectIstighfar,
+                externalIstighfarAllGoals = result.updatedExternalIstighfar,
+                currentGoalSinsDecreased = result.updatedCurrentGoalSinsDecreased,
+                totalSinsDecreasedAllGoals = result.updatedTotalSinsDecreased,
+                goodDeedsTick = if (result.shouldTickGoodDeeds) state.goodDeedsTick + 1L else state.goodDeedsTick,
+                sinsTick = if (result.shouldTickSins) state.sinsTick + 1L else state.sinsTick,
                 healingSpots = updatedSpots,
                 pulseTick = state.pulseTick + 1L,
                 completionPhase = nextPhase,
@@ -321,10 +372,11 @@ class TasbihViewModel(
         }
 
         val serializedSpots = HeartImpactSpot.serializeList(updatedSpots)
+        val capturedDeeds = deedsUpdate
         viewModelScope.launch {
             repository.saveCount(newCount, newLifetime)
-            if (isIstighfarTick) {
-                repository.saveGoodDeedsAndSins(updatedGoodDeeds, updatedSins)
+            if (capturedDeeds != null) {
+                persistDeedsUpdate(capturedDeeds)
             }
             repository.saveHealingSpotsRaw(serializedSpots)
             repository.incrementDhikrUsage(dhikr, 1L)
@@ -461,7 +513,15 @@ class TasbihViewModel(
                         _uiState.value.externalCelebrationTrigger
                     }
 
+                    var externalDeedsUpdate: DeedsUpdateResult? = null
                     _uiState.update { state ->
+                        val deedsResult = DhikrDeedsCalculator.apply(
+                            state = state,
+                            dhikrText = dhikr,
+                            amount = addedCount,
+                            source = DhikrSource.EXTERNAL
+                        )
+                        externalDeedsUpdate = deedsResult
                         val nextPhase = if (crossedGoal) {
                             CompletionPhase.CELEBRATION
                         } else {
@@ -470,6 +530,17 @@ class TasbihViewModel(
                         state.copy(
                             currentCount = newCount,
                             totalLifetimeCount = newLifetime,
+                            goodDeedsCount = deedsResult.updatedGoodDeeds,
+                            sinsCount = deedsResult.updatedSins,
+                            openSinsCounter = deedsResult.updatedOpenSinsCounter,
+                            currentGoalIstighfarCount = deedsResult.updatedCurrentGoalIstighfar,
+                            totalIstighfarAllGoals = deedsResult.updatedTotalIstighfar,
+                            directIstighfarAllGoals = deedsResult.updatedDirectIstighfar,
+                            externalIstighfarAllGoals = deedsResult.updatedExternalIstighfar,
+                            currentGoalSinsDecreased = deedsResult.updatedCurrentGoalSinsDecreased,
+                            totalSinsDecreasedAllGoals = deedsResult.updatedTotalSinsDecreased,
+                            goodDeedsTick = if (deedsResult.shouldTickGoodDeeds) state.goodDeedsTick + 1L else state.goodDeedsTick,
+                            sinsTick = if (deedsResult.shouldTickSins) state.sinsTick + 1L else state.sinsTick,
                             healingSpots = updatedSpots,
                             externalAdditionEvent = ExternalAdditionEvent(
                                 id = eventId,
@@ -490,6 +561,8 @@ class TasbihViewModel(
                             )
                         )
                     }
+
+                    externalDeedsUpdate?.let { persistDeedsUpdate(it) }
 
                     if (crossedGoal) {
                         feedbackPlayer.onGoalReached(dhikr, audioOptions)
@@ -614,19 +687,55 @@ class TasbihViewModel(
     }
 
     fun startNewWird() {
+        archiveActiveGoalAndReset()
+    }
+
+    /**
+     * Archives the active goal's symbolic statistics when any progress was recorded,
+     * resets the current goal counter & stats to zero, and strictly preserves all
+     * cumulative totals (good deeds, total Istighfar, remaining sins balance, total decreases).
+     */
+    private fun archiveActiveGoalAndReset() {
         stopAutoPlay()
         hasRecordedCurrentGoalCompletion = false
-        _uiState.update {
-            it.copy(
+        var serializedHistory: String? = null
+        _uiState.update { state ->
+            val hasGoalStats = state.currentGoalIstighfarCount > BigInteger.ZERO ||
+                state.currentGoalSinsDecreased > BigInteger.ZERO
+            val updatedHistory = if (hasGoalStats) {
+                val summary = GoalDeedsSummary(
+                    dhikrText = state.selectedDhikr,
+                    targetCountText = state.safeTarget.toString(),
+                    istighfarCountText = state.currentGoalIstighfarCount.toString(),
+                    goodDeedsText = state.currentGoalGoodDeeds.toString(),
+                    sinsDecreasedText = state.currentGoalSinsDecreased.toString(),
+                    completedAtMillis = System.currentTimeMillis()
+                )
+                (listOf(summary) + state.goalHistory).take(GoalDeedsSummary.MAX_HISTORY_ITEMS)
+            } else {
+                state.goalHistory
+            }
+            if (hasGoalStats) {
+                serializedHistory = GoalDeedsSummary.serializeList(updatedHistory)
+            }
+            state.copy(
                 currentCount = BigInteger.ZERO,
+                currentGoalIstighfarCount = BigInteger.ZERO,
+                currentGoalSinsDecreased = BigInteger.ZERO,
+                goalHistory = updatedHistory,
                 healingSpots = emptyList(),
                 completionPhase = CompletionPhase.NORMAL,
                 showCompletionDialog = false,
                 activeSheet = null
             )
         }
+        val historyToPersist = serializedHistory
         viewModelScope.launch {
-            repository.resetCurrentCountOnly()
+            if (historyToPersist != null) {
+                repository.archiveGoalAndResetCurrentCount(historyToPersist)
+            } else {
+                repository.resetCurrentCountOnly()
+            }
         }
     }
 
@@ -900,18 +1009,55 @@ class TasbihViewModel(
     }
 
     /**
-     * Sets an optional symbolic starting sins balance (0 or positive integer)
-     * without affecting the tasbih counter, target, or accumulated good deeds.
+     * Switches between [SinsCalculationMode.DEFINED_BALANCE] and
+     * [SinsCalculationMode.OPEN_DECREMENT] without resetting either mode's
+     * saved value, re-applying previous istighfars, or mutating good deeds.
+     */
+    fun setSinsCalculationMode(mode: SinsCalculationMode) {
+        if (_uiState.value.sinsCalculationMode == mode) return
+        _uiState.update { state ->
+            state.copy(sinsCalculationMode = mode)
+        }
+        viewModelScope.launch {
+            repository.saveSinsCalculationMode(mode)
+        }
+    }
+
+    /**
+     * Sets the optional symbolic initial balance for [SinsCalculationMode.DEFINED_BALANCE]
+     * (0 or positive integer) without affecting open decrement state, tasbih counter,
+     * target, or accumulated good deeds.
      */
     fun setSymbolicSinsBalance(rawInput: String): Boolean {
         val parsed = TasbihNumberUtils.parseNonNegativeBigInteger(rawInput) ?: return false
         _uiState.update { state ->
-            state.copy(sinsCount = parsed)
+            state.copy(
+                definedSinsInitialBalance = parsed,
+                sinsCount = parsed
+            )
         }
         viewModelScope.launch {
-            repository.saveSinsCount(parsed)
+            repository.saveDefinedSinsBalance(
+                initialBalance = parsed,
+                remainingBalance = parsed
+            )
         }
         return true
+    }
+
+    /**
+     * Opens the Settings sheet and signals it to scroll directly to the sins settings card.
+     */
+    fun openSinsSettings() {
+        val trigger = nextSettingsScrollToSinsTrigger++
+        _uiState.update { state ->
+            state.copy(
+                activeSheet = ActiveSheet.Settings,
+                settingsScrollToSinsTrigger = trigger,
+                statusMessage = null,
+                externalAddError = null
+            )
+        }
     }
 
     fun toggleDhikrVoice() {
@@ -963,20 +1109,7 @@ class TasbihViewModel(
     }
 
     fun confirmResetCounter() {
-        stopAutoPlay()
-        hasRecordedCurrentGoalCompletion = false
-        _uiState.update {
-            it.copy(
-                currentCount = BigInteger.ZERO,
-                healingSpots = emptyList(),
-                completionPhase = CompletionPhase.NORMAL,
-                showCompletionDialog = false,
-                activeSheet = null
-            )
-        }
-        viewModelScope.launch {
-            repository.resetCurrentCountOnly()
-        }
+        archiveActiveGoalAndReset()
     }
 
     fun openSheet(sheet: ActiveSheet) {
