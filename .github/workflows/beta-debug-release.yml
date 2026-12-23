@@ -30,9 +30,9 @@ jobs:
       contents: read
 
     env:
-      DECODED_KEYSTORE: ${{ runner.temp }}/beta-debug-fixed.keystore
-      TARGET_DEBUG_KEYSTORE: ${{ github.workspace }}/debug.keystore
-      OUTPUT_DIR: ${{ runner.temp }}/beta-release
+      DECODED_KEYSTORE_NAME: beta-debug-fixed.keystore
+      TARGET_DEBUG_KEYSTORE_NAME: debug.keystore
+      OUTPUT_DIR_NAME: beta-release
 
     steps:
       - name: Checkout repository
@@ -71,8 +71,24 @@ jobs:
         run: |
           set -euo pipefail
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platform-tools" "platforms;android-37.0"
+          sdkmanager "platform-tools"
+          if sdkmanager "platforms;android-37.0"; then
+            echo "Installed Android SDK package: platforms;android-37.0"
+          elif sdkmanager "platforms;android-37"; then
+            echo "Installed Android SDK package: platforms;android-37"
+          else
+            echo "::error::Neither platforms;android-37.0 nor platforms;android-37 could be installed."
+            sdkmanager --list | grep -E "platforms;android-3[67]" || true
+            exit 1
+          fi
           sdkmanager "build-tools;37.0.0" || true
+          ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ ! -f "${ANDROID_SDK}/platforms/android-37.0/android.jar" ] && [ ! -f "${ANDROID_SDK}/platforms/android-37/android.jar" ]; then
+            echo "::error::Verified android.jar for API 37 was not found under ${ANDROID_SDK}/platforms."
+            ls -la "${ANDROID_SDK}/platforms" || true
+            exit 1
+          fi
+          echo "Verified Android SDK 37 platform is installed."
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -89,6 +105,8 @@ jobs:
           DEBUG_KEY_ALIAS: ${{ secrets.DEBUG_KEY_ALIAS }}
         run: |
           set -euo pipefail
+          DECODED_KEYSTORE="${RUNNER_TEMP}/${DECODED_KEYSTORE_NAME}"
+          TARGET_DEBUG_KEYSTORE="${GITHUB_WORKSPACE}/${TARGET_DEBUG_KEYSTORE_NAME}"
           printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 --decode > "$DECODED_KEYSTORE"
           chmod 600 "$DECODED_KEYSTORE"
           test -s "$DECODED_KEYSTORE"
@@ -151,6 +169,7 @@ jobs:
           EXPECTED_SHA256: ${{ steps.keystore.outputs.expected_sha256 }}
         run: |
           set -euo pipefail
+          OUTPUT_DIR="${RUNNER_TEMP}/${OUTPUT_DIR_NAME}"
           mkdir -p "$OUTPUT_DIR"
 
           RAW_APK="app/build/outputs/apk/debug/app-debug.apk"
@@ -231,7 +250,10 @@ jobs:
 
       - name: Clean up temporary keystore files
         if: always()
-        run: rm -f "$DECODED_KEYSTORE" "$TARGET_DEBUG_KEYSTORE"
+        run: |
+          DECODED_KEYSTORE="${RUNNER_TEMP}/${DECODED_KEYSTORE_NAME}"
+          TARGET_DEBUG_KEYSTORE="${GITHUB_WORKSPACE}/${TARGET_DEBUG_KEYSTORE_NAME}"
+          rm -f "$DECODED_KEYSTORE" "$TARGET_DEBUG_KEYSTORE"
 
   publish-beta-release:
     name: Publish Public GitHub Release (Optional)
