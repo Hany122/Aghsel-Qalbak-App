@@ -279,7 +279,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: ${{ env.RELEASE_TITLE }}
           draft: false
-          prerelease: true
+          prerelease: false
           overwrite_files: true
           files: ${{ runner.temp }}/release-asset/${{ env.APK_ASSET_NAME }}
           body: |
