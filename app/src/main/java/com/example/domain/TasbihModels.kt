@@ -531,7 +531,7 @@ enum class SinsCalculationMode(val id: String) {
 
     companion object {
         fun fromId(id: String?): SinsCalculationMode =
-            entries.firstOrNull { it.id == id } ?: DEFINED_BALANCE
+            entries.firstOrNull { it.id == id } ?: OPEN_DECREMENT
     }
 }
 
@@ -695,7 +695,7 @@ data class TasbihUiState(
     val ttsAvailable: Boolean = true,
     val totalLifetimeCount: BigInteger = BigInteger.ZERO,
     val goodDeedsCount: BigInteger = BigInteger.ZERO,
-    val sinsCalculationMode: SinsCalculationMode = SinsCalculationMode.DEFINED_BALANCE,
+    val sinsCalculationMode: SinsCalculationMode = SinsCalculationMode.OPEN_DECREMENT,
     val definedSinsInitialBalance: BigInteger = BigInteger.ZERO,
     val sinsCount: BigInteger = BigInteger.ZERO,
     val openSinsCounter: BigInteger = BigInteger.ZERO,
@@ -710,6 +710,7 @@ data class TasbihUiState(
     val sinsTick: Long = 0L,
     val lastShownMeaningId: String? = null,
     val lastShownMeaningNumber: Int = 0,
+    val lastShownMeaningMilestone: Long = 0L,
     val shownMeaningIds: Set<String> = emptySet(),
     val activeMeaningPopup: IstighfarMeaning? = null,
     val settingsScrollToSinsTrigger: Long = 0L,

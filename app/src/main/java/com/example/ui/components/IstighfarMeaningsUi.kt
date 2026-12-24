@@ -294,8 +294,12 @@ fun IstighfarMeaningsLibrarySheet(
     val shownCount = remember(orderedMeanings, shownMeaningIds) {
         orderedMeanings.count { it.id in shownMeaningIds }
     }
-    val nextThreshold = remember(orderedMeanings, shownMeaningIds) {
-        IstighfarMeaningsLibrary.nextMeaningThreshold(shownMeaningIds, orderedMeanings)
+    val nextThreshold = remember(orderedMeanings, shownMeaningIds, totalIstighfarAllGoals) {
+        IstighfarMeaningsLibrary.nextMeaningThreshold(
+            shownMeaningIds = shownMeaningIds,
+            meanings = orderedMeanings,
+            totalIstighfarAllGoals = totalIstighfarAllGoals
+        )
     }
 
     ModalBottomSheet(

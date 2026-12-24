@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.audio.AudioPlaybackOptions
 import com.example.audio.TasbihFeedbackPlayer
 import com.example.data.local.DhikrConfigEntity
+import com.example.data.local.effectiveAddedCountBig
 import com.example.data.local.effectiveTargetBig
 import com.example.data.repository.TasbihRepository
 import com.example.domain.ActiveSheet
@@ -87,6 +88,9 @@ class TasbihViewModel(
         viewModelScope.launch {
             repository.ensureSeedAdhkar()
             val saved = repository.storedState.first()
+            val initialDailyLogs = repository.dailyLogs.first()
+            val initialExternalLogs = repository.externalDhikrLogs.first()
+            val parsedGoalHistory = GoalDeedsSummary.parseList(saved.goalHistoryRaw)
             val parsedSpots = HeartImpactSpot.parseList(saved.healingSpotsRaw)
             val restoredSpots = if (parsedSpots.isNotEmpty()) {
                 HeartSpotDistributor.recalibrateSpotsForTargetBig(parsedSpots, saved.targetCount)
@@ -98,10 +102,115 @@ class TasbihViewModel(
             nextSpotId = (restoredSpots.maxOfOrNull { it.id } ?: 0L) + 1L
             hasRecordedCurrentGoalCompletion = saved.currentCount >= saved.targetCount
 
+            // Reconcile cumulative Istighfar from unified actual sources (never from targetCount or overlapping sums).
+            val historyIstighfarSum = parsedGoalHistory.fold(BigInteger.ZERO) { acc, item ->
+                acc.add(item.istighfarCountBig)
+            }
+            val savedCurrentGoalIstighfar = saved.currentGoalIstighfarCount.max(BigInteger.ZERO)
+            val historyPlusCurrentGoal = historyIstighfarSum.add(savedCurrentGoalIstighfar)
+            val dailyIstighfarTotal = initialDailyLogs
+                .filter { TasbihStatisticsCalculator.isIstighfar(it.dhikrText) }
+                .fold(BigInteger.ZERO) { acc, log -> acc.add(BigInteger.valueOf(log.count.coerceAtLeast(0L))) }
+            val externalIstighfarLogsTotal = initialExternalLogs
+                .filter { TasbihStatisticsCalculator.isIstighfar(it.dhikrText) }
+                .fold(BigInteger.ZERO) { acc, log -> acc.add(log.effectiveAddedCountBig) }
+            val legacySingleGoalFloor = if (
+                dailyIstighfarTotal == BigInteger.ZERO &&
+                parsedGoalHistory.isEmpty() &&
+                TasbihStatisticsCalculator.isIstighfar(saved.selectedDhikr)
+            ) {
+                saved.currentCount.max(BigInteger.ZERO)
+            } else {
+                BigInteger.ZERO
+            }
+            val reconciledTotalIstighfar = maxOf(
+                saved.totalIstighfarAllGoals.max(BigInteger.ZERO),
+                historyPlusCurrentGoal,
+                dailyIstighfarTotal,
+                externalIstighfarLogsTotal,
+                legacySingleGoalFloor
+            )
+            val expectedGoodDeeds = reconciledTotalIstighfar.multiply(
+                BigInteger.valueOf(GoodDeedsConfig.GOOD_DEEDS_PER_ISTIGHFAR)
+            )
+            val reconciledGoodDeeds = maxOf(saved.goodDeedsCount.max(BigInteger.ZERO), expectedGoodDeeds)
+            val reconciledExternalIstighfar = maxOf(
+                saved.externalIstighfarAllGoals.max(BigInteger.ZERO),
+                externalIstighfarLogsTotal
+            )
+            val reconciledDirectIstighfar = maxOf(
+                saved.directIstighfarAllGoals.max(BigInteger.ZERO),
+                reconciledTotalIstighfar.subtract(reconciledExternalIstighfar).max(BigInteger.ZERO)
+            )
+            val reconciledCurrentGoalIstighfar = if (
+                savedCurrentGoalIstighfar == BigInteger.ZERO &&
+                parsedGoalHistory.isEmpty() &&
+                TasbihStatisticsCalculator.isIstighfar(saved.selectedDhikr) &&
+                saved.currentCount > BigInteger.ZERO
+            ) {
+                saved.currentCount.max(BigInteger.ZERO)
+            } else {
+                savedCurrentGoalIstighfar
+            }
+            val reconciledOpenSins = if (
+                saved.sinsCalculationMode == SinsCalculationMode.OPEN_DECREMENT &&
+                saved.openSinsCounter == BigInteger.ZERO &&
+                reconciledTotalIstighfar > BigInteger.ZERO
+            ) {
+                reconciledTotalIstighfar.negate()
+            } else {
+                saved.openSinsCounter
+            }
+            val reconciledTotalSinsDecreased = if (
+                saved.sinsCalculationMode == SinsCalculationMode.OPEN_DECREMENT &&
+                saved.totalSinsDecreasedAllGoals < reconciledOpenSins.abs()
+            ) {
+                reconciledOpenSins.abs()
+            } else {
+                saved.totalSinsDecreasedAllGoals.max(BigInteger.ZERO)
+            }
+            val reconciledMeaningMilestone = maxOf(
+                saved.lastShownMeaningMilestone.coerceAtLeast(0L),
+                IstighfarMeaningsLibrary.milestoneForCount(reconciledTotalIstighfar)
+            )
+
+            val deedsReconciled = reconciledTotalIstighfar != saved.totalIstighfarAllGoals ||
+                reconciledGoodDeeds != saved.goodDeedsCount ||
+                reconciledOpenSins != saved.openSinsCounter ||
+                reconciledDirectIstighfar != saved.directIstighfarAllGoals ||
+                reconciledExternalIstighfar != saved.externalIstighfarAllGoals ||
+                reconciledCurrentGoalIstighfar != saved.currentGoalIstighfarCount ||
+                reconciledTotalSinsDecreased != saved.totalSinsDecreasedAllGoals
+            if (deedsReconciled) {
+                runCatching {
+                    repository.saveDeedsStats(
+                        goodDeedsCount = reconciledGoodDeeds,
+                        sinsCount = saved.sinsCount.max(BigInteger.ZERO),
+                        openSinsCounter = reconciledOpenSins,
+                        currentGoalIstighfarCount = reconciledCurrentGoalIstighfar,
+                        totalIstighfarAllGoals = reconciledTotalIstighfar,
+                        directIstighfarAllGoals = reconciledDirectIstighfar,
+                        externalIstighfarAllGoals = reconciledExternalIstighfar,
+                        currentGoalSinsDecreased = saved.currentGoalSinsDecreased.max(BigInteger.ZERO),
+                        totalSinsDecreasedAllGoals = reconciledTotalSinsDecreased
+                    )
+                }
+            }
+            if (reconciledMeaningMilestone != saved.lastShownMeaningMilestone) {
+                runCatching {
+                    repository.saveMeaningsProgress(
+                        lastShownMeaningId = saved.lastShownMeaningId,
+                        lastShownMeaningNumber = saved.lastShownMeaningNumber.coerceAtLeast(0),
+                        shownMeaningIdsRaw = saved.shownMeaningIdsRaw,
+                        lastShownMeaningMilestone = reconciledMeaningMilestone
+                    )
+                }
+            }
+
             _uiState.update { state ->
                 val stats = TasbihStatisticsCalculator.compute(
                     totalLifetimeCount = TasbihNumberUtils.toSafeLongClamped(saved.totalLifetimeCount, 0L),
-                    dailyLogs = state.dailyLogs,
+                    dailyLogs = if (state.dailyLogs.isNotEmpty()) state.dailyLogs else initialDailyLogs,
                     completedWirds = state.completedWirds
                 )
                 state.copy(
@@ -127,20 +236,21 @@ class TasbihViewModel(
                     customAudioName = saved.customAudioName,
                     healingSpots = restoredSpots,
                     totalLifetimeCount = saved.totalLifetimeCount,
-                    goodDeedsCount = saved.goodDeedsCount.max(BigInteger.ZERO),
+                    goodDeedsCount = reconciledGoodDeeds,
                     sinsCalculationMode = saved.sinsCalculationMode,
                     definedSinsInitialBalance = saved.definedSinsInitialBalance.max(BigInteger.ZERO),
                     sinsCount = saved.sinsCount.max(BigInteger.ZERO),
-                    openSinsCounter = saved.openSinsCounter,
-                    currentGoalIstighfarCount = saved.currentGoalIstighfarCount.max(BigInteger.ZERO),
-                    totalIstighfarAllGoals = saved.totalIstighfarAllGoals.max(BigInteger.ZERO),
-                    directIstighfarAllGoals = saved.directIstighfarAllGoals.max(BigInteger.ZERO),
-                    externalIstighfarAllGoals = saved.externalIstighfarAllGoals.max(BigInteger.ZERO),
+                    openSinsCounter = reconciledOpenSins,
+                    currentGoalIstighfarCount = reconciledCurrentGoalIstighfar,
+                    totalIstighfarAllGoals = reconciledTotalIstighfar,
+                    directIstighfarAllGoals = reconciledDirectIstighfar,
+                    externalIstighfarAllGoals = reconciledExternalIstighfar,
                     currentGoalSinsDecreased = saved.currentGoalSinsDecreased.max(BigInteger.ZERO),
-                    totalSinsDecreasedAllGoals = saved.totalSinsDecreasedAllGoals.max(BigInteger.ZERO),
-                    goalHistory = GoalDeedsSummary.parseList(saved.goalHistoryRaw),
+                    totalSinsDecreasedAllGoals = reconciledTotalSinsDecreased,
+                    goalHistory = parsedGoalHistory,
                     lastShownMeaningId = saved.lastShownMeaningId,
                     lastShownMeaningNumber = saved.lastShownMeaningNumber.coerceAtLeast(0),
+                    lastShownMeaningMilestone = reconciledMeaningMilestone,
                     shownMeaningIds = IstighfarMeaningsLibrary.parseShownIds(saved.shownMeaningIdsRaw),
                     statistics = stats,
                     isLoaded = true
@@ -283,11 +393,13 @@ class TasbihViewModel(
     private fun selectNextMeaningToShowIfEligible(
         state: TasbihUiState,
         deedsResult: DeedsUpdateResult
-    ): IstighfarMeaning? {
+    ): Pair<IstighfarMeaning, Long>? {
         if (!deedsResult.isIstighfar) return null
         if (state.activeMeaningPopup != null) return null
-        return IstighfarMeaningsLibrary.nextUnshownEligibleMeaning(
-            totalIstighfarAllGoals = deedsResult.updatedTotalIstighfar,
+        return IstighfarMeaningsLibrary.meaningOnMilestoneCrossed(
+            previousTotalIstighfar = state.totalIstighfarAllGoals,
+            newTotalIstighfar = deedsResult.updatedTotalIstighfar,
+            lastTriggeredMilestone = state.lastShownMeaningMilestone,
             shownMeaningIds = state.shownMeaningIds
         )
     }
@@ -295,13 +407,15 @@ class TasbihViewModel(
     private suspend fun persistMeaningsProgressIfChanged(
         meaning: IstighfarMeaning?,
         updatedShownIds: Set<String>,
-        updatedLastNumber: Int
+        updatedLastNumber: Int,
+        updatedLastMilestone: Long
     ) {
         if (meaning == null) return
         repository.saveMeaningsProgress(
             lastShownMeaningId = meaning.id,
             lastShownMeaningNumber = updatedLastNumber,
-            shownMeaningIdsRaw = IstighfarMeaningsLibrary.serializeShownIds(updatedShownIds)
+            shownMeaningIdsRaw = IstighfarMeaningsLibrary.serializeShownIds(updatedShownIds),
+            lastShownMeaningMilestone = updatedLastMilestone
         )
     }
 
@@ -320,6 +434,7 @@ class TasbihViewModel(
         var triggeredMeaning: IstighfarMeaning? = null
         var updatedShownMeaningIds: Set<String> = emptySet()
         var updatedLastMeaningNumber = 0
+        var updatedLastMeaningMilestone = 0L
 
         // Pause further increments on the completed wird while the full celebration plays.
         if (_uiState.value.completionPhase == CompletionPhase.CELEBRATION) {
@@ -378,7 +493,8 @@ class TasbihViewModel(
                 else -> state.completionPhase
             }
 
-            val nextMeaning = selectNextMeaningToShowIfEligible(state, result)
+            val meaningTrigger = selectNextMeaningToShowIfEligible(state, result)
+            val nextMeaning = meaningTrigger?.first
             triggeredMeaning = nextMeaning
             updatedShownMeaningIds = if (nextMeaning != null) {
                 state.shownMeaningIds + nextMeaning.id
@@ -389,6 +505,11 @@ class TasbihViewModel(
                 maxOf(state.lastShownMeaningNumber, nextMeaning.number)
             } else {
                 state.lastShownMeaningNumber
+            }
+            updatedLastMeaningMilestone = if (meaningTrigger != null) {
+                maxOf(state.lastShownMeaningMilestone, meaningTrigger.second)
+            } else {
+                state.lastShownMeaningMilestone
             }
 
             state.copy(
@@ -407,6 +528,7 @@ class TasbihViewModel(
                 sinsTick = if (result.shouldTickSins) state.sinsTick + 1L else state.sinsTick,
                 lastShownMeaningId = nextMeaning?.id ?: state.lastShownMeaningId,
                 lastShownMeaningNumber = updatedLastMeaningNumber,
+                lastShownMeaningMilestone = updatedLastMeaningMilestone,
                 shownMeaningIds = updatedShownMeaningIds,
                 activeMeaningPopup = nextMeaning ?: state.activeMeaningPopup,
                 healingSpots = updatedSpots,
@@ -426,12 +548,18 @@ class TasbihViewModel(
         val capturedMeaning = triggeredMeaning
         val capturedShownIds = updatedShownMeaningIds
         val capturedLastNumber = updatedLastMeaningNumber
+        val capturedLastMilestone = updatedLastMeaningMilestone
         viewModelScope.launch {
             repository.saveCount(newCount, newLifetime)
             if (capturedDeeds != null) {
                 persistDeedsUpdate(capturedDeeds)
             }
-            persistMeaningsProgressIfChanged(capturedMeaning, capturedShownIds, capturedLastNumber)
+            persistMeaningsProgressIfChanged(
+                capturedMeaning,
+                capturedShownIds,
+                capturedLastNumber,
+                capturedLastMilestone
+            )
             repository.saveHealingSpotsRaw(serializedSpots)
             repository.incrementDhikrUsage(dhikr, 1L)
             if (reachedNow) {
@@ -571,6 +699,7 @@ class TasbihViewModel(
                     var externalTriggeredMeaning: IstighfarMeaning? = null
                     var externalShownIds: Set<String> = emptySet()
                     var externalLastMeaningNumber = 0
+                    var externalLastMeaningMilestone = 0L
                     _uiState.update { state ->
                         val deedsResult = DhikrDeedsCalculator.apply(
                             state = state,
@@ -579,7 +708,8 @@ class TasbihViewModel(
                             source = DhikrSource.EXTERNAL
                         )
                         externalDeedsUpdate = deedsResult
-                        val nextMeaning = selectNextMeaningToShowIfEligible(state, deedsResult)
+                        val meaningTrigger = selectNextMeaningToShowIfEligible(state, deedsResult)
+                        val nextMeaning = meaningTrigger?.first
                         externalTriggeredMeaning = nextMeaning
                         externalShownIds = if (nextMeaning != null) {
                             state.shownMeaningIds + nextMeaning.id
@@ -590,6 +720,11 @@ class TasbihViewModel(
                             maxOf(state.lastShownMeaningNumber, nextMeaning.number)
                         } else {
                             state.lastShownMeaningNumber
+                        }
+                        externalLastMeaningMilestone = if (meaningTrigger != null) {
+                            maxOf(state.lastShownMeaningMilestone, meaningTrigger.second)
+                        } else {
+                            state.lastShownMeaningMilestone
                         }
                         val nextPhase = if (crossedGoal) {
                             CompletionPhase.CELEBRATION
@@ -612,6 +747,7 @@ class TasbihViewModel(
                             sinsTick = if (deedsResult.shouldTickSins) state.sinsTick + 1L else state.sinsTick,
                             lastShownMeaningId = nextMeaning?.id ?: state.lastShownMeaningId,
                             lastShownMeaningNumber = externalLastMeaningNumber,
+                            lastShownMeaningMilestone = externalLastMeaningMilestone,
                             shownMeaningIds = externalShownIds,
                             activeMeaningPopup = nextMeaning ?: state.activeMeaningPopup,
                             healingSpots = updatedSpots,
@@ -639,7 +775,8 @@ class TasbihViewModel(
                     persistMeaningsProgressIfChanged(
                         externalTriggeredMeaning,
                         externalShownIds,
-                        externalLastMeaningNumber
+                        externalLastMeaningNumber,
+                        externalLastMeaningMilestone
                     )
 
                     if (crossedGoal) {

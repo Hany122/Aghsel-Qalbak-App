@@ -189,11 +189,13 @@ private class BigTargetFakeRepository(
     override suspend fun saveMeaningsProgress(
         lastShownMeaningId: String?,
         lastShownMeaningNumber: Int,
-        shownMeaningIdsRaw: String
+        shownMeaningIdsRaw: String,
+        lastShownMeaningMilestone: Long
     ) {
         storedFlow.value = storedFlow.value.copy(
             lastShownMeaningId = lastShownMeaningId,
             lastShownMeaningNumber = lastShownMeaningNumber.coerceAtLeast(0),
+            lastShownMeaningMilestone = lastShownMeaningMilestone.coerceAtLeast(0L),
             shownMeaningIdsRaw = shownMeaningIdsRaw
         )
     }

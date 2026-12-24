@@ -54,7 +54,7 @@ data class StoredTasbihState(
     val healingSpotsRaw: String = "",
     val totalLifetimeCount: BigInteger = BigInteger.ZERO,
     val goodDeedsCount: BigInteger = BigInteger.ZERO,
-    val sinsCalculationMode: SinsCalculationMode = SinsCalculationMode.DEFINED_BALANCE,
+    val sinsCalculationMode: SinsCalculationMode = SinsCalculationMode.OPEN_DECREMENT,
     val definedSinsInitialBalance: BigInteger = BigInteger.ZERO,
     val sinsCount: BigInteger = BigInteger.ZERO,
     val openSinsCounter: BigInteger = BigInteger.ZERO,
@@ -67,6 +67,7 @@ data class StoredTasbihState(
     val goalHistoryRaw: String = "",
     val lastShownMeaningId: String? = null,
     val lastShownMeaningNumber: Int = 0,
+    val lastShownMeaningMilestone: Long = 0L,
     val shownMeaningIdsRaw: String = ""
 )
 
@@ -116,7 +117,8 @@ interface TasbihPreferences {
     suspend fun saveMeaningsProgress(
         lastShownMeaningId: String?,
         lastShownMeaningNumber: Int,
-        shownMeaningIdsRaw: String
+        shownMeaningIdsRaw: String,
+        lastShownMeaningMilestone: Long = 0L
     )
     suspend fun restoreSnapshot(snapshot: StoredTasbihState)
 }
@@ -165,6 +167,7 @@ class DataStoreTasbihPreferences(
         val GOAL_HISTORY_JSON = stringPreferencesKey("goal_history_json")
         val LAST_SHOWN_MEANING_ID = stringPreferencesKey("last_shown_meaning_id")
         val LAST_SHOWN_MEANING_NUMBER = intPreferencesKey("last_shown_meaning_number")
+        val LAST_SHOWN_MEANING_MILESTONE = longPreferencesKey("last_shown_meaning_milestone")
         val SHOWN_MEANING_IDS_JSON = stringPreferencesKey("shown_meaning_ids_json")
     }
 
@@ -255,6 +258,7 @@ class DataStoreTasbihPreferences(
                 goalHistoryRaw = prefs[Keys.GOAL_HISTORY_JSON] ?: "",
                 lastShownMeaningId = prefs[Keys.LAST_SHOWN_MEANING_ID],
                 lastShownMeaningNumber = (prefs[Keys.LAST_SHOWN_MEANING_NUMBER] ?: 0).coerceAtLeast(0),
+                lastShownMeaningMilestone = (prefs[Keys.LAST_SHOWN_MEANING_MILESTONE] ?: 0L).coerceAtLeast(0L),
                 shownMeaningIdsRaw = prefs[Keys.SHOWN_MEANING_IDS_JSON] ?: ""
             )
         }
@@ -488,7 +492,8 @@ class DataStoreTasbihPreferences(
     override suspend fun saveMeaningsProgress(
         lastShownMeaningId: String?,
         lastShownMeaningNumber: Int,
-        shownMeaningIdsRaw: String
+        shownMeaningIdsRaw: String,
+        lastShownMeaningMilestone: Long
     ) {
         context.tasbihDataStore.edit { prefs ->
             if (lastShownMeaningId.isNullOrBlank()) {
@@ -497,6 +502,7 @@ class DataStoreTasbihPreferences(
                 prefs[Keys.LAST_SHOWN_MEANING_ID] = lastShownMeaningId
             }
             prefs[Keys.LAST_SHOWN_MEANING_NUMBER] = lastShownMeaningNumber.coerceAtLeast(0)
+            prefs[Keys.LAST_SHOWN_MEANING_MILESTONE] = lastShownMeaningMilestone.coerceAtLeast(0L)
             prefs[Keys.SHOWN_MEANING_IDS_JSON] = shownMeaningIdsRaw
         }
     }
@@ -550,6 +556,7 @@ class DataStoreTasbihPreferences(
                 prefs[Keys.LAST_SHOWN_MEANING_ID] = snapshot.lastShownMeaningId
             }
             prefs[Keys.LAST_SHOWN_MEANING_NUMBER] = snapshot.lastShownMeaningNumber.coerceAtLeast(0)
+            prefs[Keys.LAST_SHOWN_MEANING_MILESTONE] = snapshot.lastShownMeaningMilestone.coerceAtLeast(0L)
             prefs[Keys.SHOWN_MEANING_IDS_JSON] = snapshot.shownMeaningIdsRaw
         }
     }

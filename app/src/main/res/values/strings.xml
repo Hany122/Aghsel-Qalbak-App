@@ -181,8 +181,9 @@
     <string name="sins_mode_label">طريقة الحساب</string>
     <string name="sins_mode_defined_balance">رصيد محدد</string>
     <string name="sins_mode_open_decrement">تناقص مفتوح</string>
+    <string name="sins_mode_open_decrement_default">تناقص مفتوح (الافتراضي)</string>
     <string name="sins_mode_defined_desc">يبدأ من رصيد ابتدائي تحدده بنفسك، وينقص بمقدار 1 لكل استغفار ولا يقل عن صفر.</string>
-    <string name="sins_mode_open_desc">يبدأ من صفر ويتناقص باستمرار دون حد أدنى (0، -1، -2، -3...).</string>
+    <string name="sins_mode_open_desc">الوضع الافتراضي: يبدأ من صفر ويتناقص باستمرار دون حد أدنى (0، -1، -2، -3...).</string>
     <string name="label_sins_initial_balance">الرصيد الابتدائي</string>
     <string name="label_current_open_value">المؤشر الحالي</string>
     <string name="action_change_sins_mode">تغيير طريقة الحساب</string>

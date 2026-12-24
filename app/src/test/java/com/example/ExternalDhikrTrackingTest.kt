@@ -173,12 +173,14 @@ private class FakeExternalPrefs(
     override suspend fun saveMeaningsProgress(
         lastShownMeaningId: String?,
         lastShownMeaningNumber: Int,
-        shownMeaningIdsRaw: String
+        shownMeaningIdsRaw: String,
+        lastShownMeaningMilestone: Long
     ) {
         if (failWrites) throw IOException("simulated write failure")
         flow.value = flow.value.copy(
             lastShownMeaningId = lastShownMeaningId,
             lastShownMeaningNumber = lastShownMeaningNumber.coerceAtLeast(0),
+            lastShownMeaningMilestone = lastShownMeaningMilestone.coerceAtLeast(0L),
             shownMeaningIdsRaw = shownMeaningIdsRaw
         )
     }

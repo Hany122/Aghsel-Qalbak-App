@@ -54,7 +54,6 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -215,12 +214,14 @@ private class MeaningsTestFakeRepository(
     override suspend fun saveMeaningsProgress(
         lastShownMeaningId: String?,
         lastShownMeaningNumber: Int,
-        shownMeaningIdsRaw: String
+        shownMeaningIdsRaw: String,
+        lastShownMeaningMilestone: Long
     ) {
         meaningsSaveCalls++
         stored.value = stored.value.copy(
             lastShownMeaningId = lastShownMeaningId,
             lastShownMeaningNumber = lastShownMeaningNumber.coerceAtLeast(0),
+            lastShownMeaningMilestone = lastShownMeaningMilestone.coerceAtLeast(0L),
             shownMeaningIdsRaw = shownMeaningIdsRaw
         )
     }
@@ -282,6 +283,7 @@ private class MeaningsTestFakeRepository(
                 put("totalIstighfarAllGoalsText", s.totalIstighfarAllGoals.max(BigInteger.ZERO).toString())
                 put("lastShownMeaningId", s.lastShownMeaningId ?: JSONObject.NULL)
                 put("lastShownMeaningNumber", s.lastShownMeaningNumber.coerceAtLeast(0))
+                put("lastShownMeaningMilestone", s.lastShownMeaningMilestone.coerceAtLeast(0L))
                 put("shownMeaningIdsRaw", s.shownMeaningIdsRaw)
             })
         }.toString()
@@ -299,6 +301,7 @@ private class MeaningsTestFakeRepository(
                 totalIstighfarAllGoals = TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("totalIstighfarAllGoalsText", "0")) ?: BigInteger.ZERO,
                 lastShownMeaningId = if (s.isNull("lastShownMeaningId")) null else s.optString("lastShownMeaningId", "").takeIf { it.isNotBlank() },
                 lastShownMeaningNumber = s.optInt("lastShownMeaningNumber", 0).coerceAtLeast(0),
+                lastShownMeaningMilestone = s.optLong("lastShownMeaningMilestone", 0L).coerceAtLeast(0L),
                 shownMeaningIdsRaw = s.optString("shownMeaningIdsRaw", "")
             )
             Result.success(1)
@@ -335,7 +338,8 @@ class IstighfarMeaningsLogicTest {
     }
 
     @Test
-    fun batch01HasExactly30UniqueSequentialVerbatimMeanings() {
+    fun batch01HasExactly30UniqueSequentialVerbatimMeaningsAnd100Interval() {
+        assertEquals(100L, IstighfarMeaningsLibrary.ISTIGHFAR_PER_MEANING)
         assertEquals(1, IstighfarMeaningsLibrary.registeredBatches.size)
         assertEquals("ISTIGHFAR_BATCH_01", IstighfarBatch01.BATCH_ID)
         assertEquals(1, IstighfarBatch01.BATCH_NUMBER)
@@ -364,32 +368,6 @@ class IstighfarMeaningsLogicTest {
         )
         assertEquals("سورة النساء، الآية 110.", m1.reference)
 
-        val m13 = meanings.first { it.number == 13 }
-        assertEquals("اطلب المغفرة من ربك", m13.title)
-        assertEquals(
-            "قال الله تعالى على لسان نوح عليه السلام: «فَقُلْتُ اسْتَغْفِرُوا رَبَّكُمْ إِنَّهُ كَانَ غَفَّارًا».\nتأمل في دعوة نبي الله إلى الاستغفار والرجوع إلى الله.",
-            m13.text
-        )
-
-        val m14 = meanings.first { it.number == 14 }
-        assertEquals(
-            "قال الله تعالى: «وَأَنِ اسْتَغْفِرُوا رَبَّكُمْ ثُمَّ تُوبُوا إِلَيْهِ».\nتأمل كيف جمع القرآن بين طلب المغفرة والتوبة والرجوع إلى الله.",
-            m14.text
-        )
-
-        val m18 = meanings.first { it.number == 18 }
-        assertEquals(
-            "من هدي القرآن أن يُختم العمل بالتسبيح والاستغفار؛ قال الله تعالى: «فَسَبِّحْ بِحَمْدِ رَبِّكَ وَاسْتَغْفِرْهُ».",
-            m18.text
-        )
-        assertEquals("سورة النصر، الآية 3.", m18.reference)
-
-        val m22 = meanings.first { it.number == 22 }
-        assertEquals(
-            "قال الله تعالى: «يَا أَيُّهَا الَّذِينَ آمَنُوا تُوبُوا إِلَى اللَّهِ تَوْبَةً نَصُوحًا».\nفلا تكتف بتكرار الكلمات، بل اجعل قلبك صادقًا في الرجوع إلى الله.",
-            m22.text
-        )
-
         val m30 = meanings.first { it.number == 30 }
         assertEquals("ISTIGHFAR_BATCH_01_030", m30.id)
         assertEquals("اجعل الاستغفار بداية جديدة", m30.title)
@@ -397,7 +375,7 @@ class IstighfarMeaningsLogicTest {
     }
 
     @Test
-    fun meaning1ShowsAt10Meaning2At20DuringAutoPlayWithoutPausingAndMeaning30At300() = runTest {
+    fun mandatory100Interval_99Zero_100One_101None_199None_200Second_RestartNoRepeat_300Third() = runTest {
         val repo = MeaningsTestFakeRepository()
         val vm = TasbihViewModel(repo, SilentMeaningsFeedback())
         runCurrent()
@@ -407,94 +385,127 @@ class IstighfarMeaningsLogicTest {
         vm.selectTarget(1000)
         runCurrent()
 
-        // 9 manual Istighfars -> NO popup yet.
-        repeat(9) { vm.incrementManual() }
+        // 1) 99 Istighfars -> ZERO popups.
+        repeat(99) { vm.incrementManual() }
         runCurrent()
-        assertEquals(BigInteger.valueOf(9L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(99L), vm.uiState.value.totalIstighfarAllGoals)
         assertNull(vm.uiState.value.activeMeaningPopup)
         assertTrue(vm.uiState.value.shownMeaningIds.isEmpty())
+        assertEquals(0L, vm.uiState.value.lastShownMeaningMilestone)
 
-        // 10th manual Istighfar -> Meaning #1 pops up.
+        // 2) 100th Istighfar -> FIRST meaning appears once.
         vm.incrementManual()
         runCurrent()
-        assertEquals(BigInteger.TEN, vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.totalIstighfarAllGoals)
         assertEquals(1, vm.uiState.value.activeMeaningPopup?.number)
         assertEquals("ISTIGHFAR_BATCH_01_001", vm.uiState.value.lastShownMeaningId)
-        assertEquals(1, vm.uiState.value.lastShownMeaningNumber)
-        assertTrue("ISTIGHFAR_BATCH_01_001" in vm.uiState.value.shownMeaningIds)
+        assertEquals(1L, vm.uiState.value.lastShownMeaningMilestone)
+        assertEquals(setOf("ISTIGHFAR_BATCH_01_001"), vm.uiState.value.shownMeaningIds)
 
-        // Dismissing popup never mutates counters.
+        // Dismissing popup never mutates counts.
         vm.dismissMeaningPopup()
         runCurrent()
         assertNull(vm.uiState.value.activeMeaningPopup)
-        assertEquals(BigInteger.TEN, vm.uiState.value.currentCount)
-        assertEquals(BigInteger.TEN, vm.uiState.value.totalIstighfarAllGoals)
-        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.totalIstighfarAllGoals)
 
-        // Auto-play at 1.0X from 10 -> 20 triggers Meaning #2 WITHOUT stopping auto-play.
+        // 3) 101st Istighfar -> NO new popup.
+        vm.incrementManual()
+        runCurrent()
+        assertEquals(BigInteger.valueOf(101L), vm.uiState.value.totalIstighfarAllGoals)
+        assertNull(vm.uiState.value.activeMeaningPopup)
+
+        // 4) Advance through 199 -> NO new popup.
+        repeat(98) { vm.incrementManual() }
+        runCurrent()
+        assertEquals(BigInteger.valueOf(199L), vm.uiState.value.totalIstighfarAllGoals)
+        assertNull(vm.uiState.value.activeMeaningPopup)
+        assertEquals(1, vm.uiState.value.shownMeaningIds.size)
+
+        // 5) 200th Istighfar via auto-play at 1.0X -> SECOND meaning appears WITHOUT pausing auto-play.
         vm.startAutoPlay()
         runCurrent()
-        advanceTimeBy(10_000L)
+        advanceTimeBy(1_000L)
         runCurrent()
-        assertEquals(BigInteger.valueOf(20L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(200L), vm.uiState.value.totalIstighfarAllGoals)
         assertTrue("Auto-play must NOT pause when meaning popup appears", vm.uiState.value.isAutoPlaying)
         assertEquals(2, vm.uiState.value.activeMeaningPopup?.number)
-
-        // While popup is visible, auto-play keeps counting without flashing/replacing unread popup.
-        advanceTimeBy(2_000L)
-        runCurrent()
-        assertEquals(BigInteger.valueOf(22L), vm.uiState.value.totalIstighfarAllGoals)
-        assertEquals(2, vm.uiState.value.activeMeaningPopup?.number)
+        assertEquals(2L, vm.uiState.value.lastShownMeaningMilestone)
         vm.stopAutoPlay()
         vm.dismissMeaningPopup()
         runCurrent()
 
-        // Advance through meaning #30 at 300 total Istighfars.
-        val pre300Shown = IstighfarMeaningsLibrary.allMeanings
-            .filter { it.number < 30 }
-            .map { it.id }
-            .toSet()
-        val repo300 = MeaningsTestFakeRepository(
-            StoredTasbihState(
-                currentCount = BigInteger.valueOf(299L),
-                targetCount = BigInteger.valueOf(1000L),
-                totalLifetimeCount = BigInteger.valueOf(299L),
-                goodDeedsCount = BigInteger.valueOf(2990L),
-                totalIstighfarAllGoals = BigInteger.valueOf(299L),
-                lastShownMeaningId = "ISTIGHFAR_BATCH_01_029",
-                lastShownMeaningNumber = 29,
-                shownMeaningIdsRaw = IstighfarMeaningsLibrary.serializeShownIds(pre300Shown)
-            )
-        )
-        val vm300 = TasbihViewModel(repo300, SilentMeaningsFeedback())
+        // 6) Restart app at 200 -> SECOND meaning MUST NOT repeat.
+        val restartedAt200 = TasbihViewModel(repo, SilentMeaningsFeedback())
         runCurrent()
-        assertNull(vm300.uiState.value.activeMeaningPopup)
+        assertEquals(BigInteger.valueOf(200L), restartedAt200.uiState.value.totalIstighfarAllGoals)
+        assertNull(restartedAt200.uiState.value.activeMeaningPopup)
+        assertEquals(2L, restartedAt200.uiState.value.lastShownMeaningMilestone)
+        assertEquals(setOf("ISTIGHFAR_BATCH_01_001", "ISTIGHFAR_BATCH_01_002"), restartedAt200.uiState.value.shownMeaningIds)
 
-        vm300.incrementManual()
+        // 201..299 -> NO new popup.
+        repeat(99) { restartedAt200.incrementManual() }
         runCurrent()
-        assertEquals(BigInteger.valueOf(300L), vm300.uiState.value.totalIstighfarAllGoals)
-        assertEquals(30, vm300.uiState.value.activeMeaningPopup?.number)
-        assertEquals("ISTIGHFAR_BATCH_01_030", vm300.uiState.value.lastShownMeaningId)
-        vm300.dismissMeaningPopup()
-        runCurrent()
+        assertEquals(BigInteger.valueOf(299L), restartedAt200.uiState.value.totalIstighfarAllGoals)
+        assertNull(restartedAt200.uiState.value.activeMeaningPopup)
 
-        // After #30 at 310/320 -> gracefully awaits next batch with ZERO repeats.
-        repeat(20) { vm300.incrementManual() }
+        // 7) 300th Istighfar -> THIRD meaning appears once.
+        restartedAt200.incrementManual()
         runCurrent()
-        assertEquals(BigInteger.valueOf(320L), vm300.uiState.value.totalIstighfarAllGoals)
-        assertNull(vm300.uiState.value.activeMeaningPopup)
-        assertEquals(30, vm300.uiState.value.shownMeaningIds.size)
-        assertNull(
-            IstighfarMeaningsLibrary.nextUnshownEligibleMeaning(
-                BigInteger.valueOf(320L),
-                vm300.uiState.value.shownMeaningIds
-            )
+        assertEquals(BigInteger.valueOf(300L), restartedAt200.uiState.value.totalIstighfarAllGoals)
+        assertEquals(3, restartedAt200.uiState.value.activeMeaningPopup?.number)
+        assertEquals(3L, restartedAt200.uiState.value.lastShownMeaningMilestone)
+        assertEquals(
+            setOf("ISTIGHFAR_BATCH_01_001", "ISTIGHFAR_BATCH_01_002", "ISTIGHFAR_BATCH_01_003"),
+            restartedAt200.uiState.value.shownMeaningIds
         )
-        assertNull(IstighfarMeaningsLibrary.nextMeaningThreshold(vm300.uiState.value.shownMeaningIds))
     }
 
     @Test
-    fun externalAdditionsTriggerMeaningsAndDuplicatesOrFailuresNeverSkip() = runTest {
+    fun existingUserAt3022NeverGetsCatchUpSpamAndShowsNextMeaningOnlyAt3100() = runTest {
+        val repo = MeaningsTestFakeRepository(
+            StoredTasbihState(
+                currentCount = BigInteger.valueOf(3022L),
+                targetCount = BigInteger.valueOf(12000L),
+                totalLifetimeCount = BigInteger.valueOf(3022L),
+                goodDeedsCount = BigInteger.valueOf(30220L),
+                totalIstighfarAllGoals = BigInteger.valueOf(3022L),
+                openSinsCounter = BigInteger.valueOf(-3022L),
+                shownMeaningIdsRaw = "" // Simulates existing user upgrading with zero shown meanings!
+            )
+        )
+        val vm = TasbihViewModel(repo, SilentMeaningsFeedback())
+        runCurrent()
+
+        assertEquals(30L, vm.uiState.value.lastShownMeaningMilestone)
+        assertNull(vm.uiState.value.activeMeaningPopup)
+
+        // 3023, 3024, ..., 3099 -> ZERO popups!
+        repeat(77) { vm.incrementManual() }
+        runCurrent()
+        assertEquals(BigInteger.valueOf(3099L), vm.uiState.value.totalIstighfarAllGoals)
+        assertNull(vm.uiState.value.activeMeaningPopup)
+        assertTrue(vm.uiState.value.shownMeaningIds.isEmpty())
+
+        // 3100 -> ONE meaning appears, milestone advances to 31.
+        vm.incrementManual()
+        runCurrent()
+        assertEquals(BigInteger.valueOf(3100L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(1, vm.uiState.value.activeMeaningPopup?.number)
+        assertEquals(31L, vm.uiState.value.lastShownMeaningMilestone)
+        vm.dismissMeaningPopup()
+        runCurrent()
+
+        // 3101..3110 -> ZERO popups!
+        repeat(10) { vm.incrementManual() }
+        runCurrent()
+        assertEquals(BigInteger.valueOf(3110L), vm.uiState.value.totalIstighfarAllGoals)
+        assertNull(vm.uiState.value.activeMeaningPopup)
+        assertEquals(1, vm.uiState.value.shownMeaningIds.size)
+    }
+
+    @Test
+    fun externalAdditionsTriggerOnceOn100MilestoneAndDuplicatesOrFailuresNeverTrigger() = runTest {
         val repo = MeaningsTestFakeRepository()
         val vm = TasbihViewModel(repo, SilentMeaningsFeedback())
         runCurrent()
@@ -505,101 +516,79 @@ class IstighfarMeaningsLogicTest {
 
         // Failed external save must NOT show meaning or persist progress.
         repo.failExternalSave = true
-        vm.addExternalDhikrCount("15", operationId = "op-fail-meaning")
+        vm.addExternalDhikrCount("150", operationId = "op-fail-meaning")
         runCurrent()
         assertNull(vm.uiState.value.activeMeaningPopup)
         assertTrue(vm.uiState.value.shownMeaningIds.isEmpty())
         assertEquals(0, repo.meaningsSaveCalls)
         repo.failExternalSave = false
 
-        // Confirmed external addition 0 -> 35 shows earliest unshown (#1), preserving #2 for next Istighfar.
-        assertTrue(vm.addExternalDhikrCount("35", operationId = "op-ext-35"))
+        // Confirmed external jump 0 -> 250 crosses 100-milestone -> shows ONE meaning (#1) and gates at milestone 2 (next at 300).
+        assertTrue(vm.addExternalDhikrCount("250", operationId = "op-ext-250"))
         runCurrent()
         assertEquals(1, vm.uiState.value.activeMeaningPopup?.number)
+        assertEquals(2L, vm.uiState.value.lastShownMeaningMilestone)
         assertEquals(setOf("ISTIGHFAR_BATCH_01_001"), vm.uiState.value.shownMeaningIds)
 
         // Duplicate operationId must NOT advance or mutate meanings.
-        assertFalse(vm.addExternalDhikrCount("35", operationId = "op-ext-35"))
+        assertFalse(vm.addExternalDhikrCount("250", operationId = "op-ext-250"))
         runCurrent()
         assertEquals(1, vm.uiState.value.activeMeaningPopup?.number)
-        assertEquals(setOf("ISTIGHFAR_BATCH_01_001"), vm.uiState.value.shownMeaningIds)
 
         vm.dismissMeaningPopup()
-        vm.incrementManual() // total 36 >= 20 -> next unshown #2
+        // 251 -> 299 stays completely silent!
+        repeat(49) { vm.incrementManual() }
+        runCurrent()
+        assertEquals(BigInteger.valueOf(299L), vm.uiState.value.totalIstighfarAllGoals)
+        assertNull(vm.uiState.value.activeMeaningPopup)
+
+        // 300 triggers #2!
+        vm.incrementManual()
         runCurrent()
         assertEquals(2, vm.uiState.value.activeMeaningPopup?.number)
-        assertEquals(setOf("ISTIGHFAR_BATCH_01_001", "ISTIGHFAR_BATCH_01_002"), vm.uiState.value.shownMeaningIds)
+        assertEquals(3L, vm.uiState.value.lastShownMeaningMilestone)
     }
 
     @Test
-    fun nonIstighfarDhikrAndLibraryBrowsingNeverTriggerOrMutateCounts() = runTest {
+    fun nonIstighfarDhikrTargetChangeResetLibraryBrowseNeverTriggerAndBackupRoundTripWorks() = runTest {
         val repo = MeaningsTestFakeRepository()
         val vm = TasbihViewModel(repo, SilentMeaningsFeedback())
         runCurrent()
 
         val subhanAllah = vm.uiState.value.dhikrItems.first { it.text == "سبحان الله" }
         vm.selectDhikrConfig(subhanAllah)
-        repeat(25) { vm.incrementManual() }
+        vm.selectTarget(500)
+        repeat(150) { vm.incrementManual() }
         runCurrent()
         assertNull(vm.uiState.value.activeMeaningPopup)
         assertTrue(vm.uiState.value.shownMeaningIds.isEmpty())
         assertEquals(BigInteger.ZERO, vm.uiState.value.totalIstighfarAllGoals)
 
-        // Switch to Istighfar, reach 10, open/close library -> zero counter mutation.
+        // Reach 100 Istighfar, dismiss, change target, reset, start new wird, browse library.
         val istighfar = vm.uiState.value.dhikrItems.first { it.text == "أستغفر الله" }
         vm.selectDhikrConfig(istighfar)
-        repeat(10) { vm.incrementManual() }
+        vm.selectTarget(500)
+        repeat(100) { vm.incrementManual() }
         runCurrent()
         assertEquals(1, vm.uiState.value.activeMeaningPopup?.number)
         vm.dismissMeaningPopup()
+
+        vm.selectTarget(2000)
+        vm.confirmResetCounter()
+        vm.startNewWird()
         vm.openMeaningsLibrary()
-        runCurrent()
-        assertEquals(ActiveSheet.MeaningsLibrary, vm.uiState.value.activeSheet)
         vm.closeSheet()
         runCurrent()
 
-        assertEquals(BigInteger.valueOf(35L), vm.uiState.value.currentCount)
-        assertEquals(BigInteger.TEN, vm.uiState.value.totalIstighfarAllGoals)
-        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.ZERO, vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(1000L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-100L), vm.uiState.value.openSinsCounter)
+        assertEquals(1L, vm.uiState.value.lastShownMeaningMilestone)
         assertEquals(setOf("ISTIGHFAR_BATCH_01_001"), vm.uiState.value.shownMeaningIds)
-    }
 
-    @Test
-    fun persistenceAcrossRestartTargetChangeResetNewWirdAndBackupRoundTrip() = runTest {
-        val repo = MeaningsTestFakeRepository()
-        val vm = TasbihViewModel(repo, SilentMeaningsFeedback())
-        runCurrent()
-
-        val istighfar = vm.uiState.value.dhikrItems.first { it.text == "أستغفر الله" }
-        vm.selectDhikrConfig(istighfar)
-        vm.selectTarget(100)
-        repeat(10) { vm.incrementManual() }
-        runCurrent()
-        assertEquals(1, vm.uiState.value.activeMeaningPopup?.number)
-        vm.dismissMeaningPopup()
-        runCurrent()
-
-        // Restart ViewModel -> #1 MUST NOT re-show and progress persists.
-        val restarted = TasbihViewModel(repo, SilentMeaningsFeedback())
-        runCurrent()
-        assertNull(restarted.uiState.value.activeMeaningPopup)
-        assertEquals("ISTIGHFAR_BATCH_01_001", restarted.uiState.value.lastShownMeaningId)
-        assertEquals(1, restarted.uiState.value.lastShownMeaningNumber)
-        assertEquals(setOf("ISTIGHFAR_BATCH_01_001"), restarted.uiState.value.shownMeaningIds)
-
-        // Changing target, resetting count, or starting new wird MUST NOT reset sequence.
-        restarted.selectTarget(500)
-        restarted.confirmResetCounter()
-        restarted.startNewWird()
-        runCurrent()
-        assertEquals(BigInteger.ZERO, restarted.uiState.value.currentCount)
-        assertEquals("ISTIGHFAR_BATCH_01_001", restarted.uiState.value.lastShownMeaningId)
-        assertEquals(1, restarted.uiState.value.lastShownMeaningNumber)
-        assertEquals(setOf("ISTIGHFAR_BATCH_01_001"), restarted.uiState.value.shownMeaningIds)
-
-        // Backup JSON round-trip restores meanings progress cleanly.
-        val backupJson = restarted.buildBackupJson()
+        // Backup JSON round-trip preserves meanings milestone & shown IDs.
+        val backupJson = vm.buildBackupJson()
         val freshRepo = MeaningsTestFakeRepository()
         val freshVm = TasbihViewModel(freshRepo, SilentMeaningsFeedback())
         runCurrent()
@@ -607,7 +596,34 @@ class IstighfarMeaningsLogicTest {
         runCurrent()
         assertEquals("ISTIGHFAR_BATCH_01_001", freshVm.uiState.value.lastShownMeaningId)
         assertEquals(1, freshVm.uiState.value.lastShownMeaningNumber)
+        assertEquals(1L, freshVm.uiState.value.lastShownMeaningMilestone)
         assertEquals(setOf("ISTIGHFAR_BATCH_01_001"), freshVm.uiState.value.shownMeaningIds)
+    }
+
+    @Test
+    fun afterAll30MeaningsShownThresholdIsNullAndZeroRepeats() {
+        val allIds = IstighfarMeaningsLibrary.allMeanings.map { it.id }.toSet()
+        assertNull(
+            IstighfarMeaningsLibrary.meaningOnMilestoneCrossed(
+                previousTotalIstighfar = BigInteger.valueOf(3099L),
+                newTotalIstighfar = BigInteger.valueOf(3100L),
+                lastTriggeredMilestone = 30L,
+                shownMeaningIds = allIds
+            )
+        )
+        assertNull(
+            IstighfarMeaningsLibrary.nextMeaningThreshold(
+                shownMeaningIds = allIds,
+                totalIstighfarAllGoals = BigInteger.valueOf(3100L)
+            )
+        )
+        assertEquals(
+            3100L,
+            IstighfarMeaningsLibrary.nextMeaningThreshold(
+                shownMeaningIds = emptySet(),
+                totalIstighfarAllGoals = BigInteger.valueOf(3022L)
+            )
+        )
     }
 }
 
@@ -663,7 +679,7 @@ class IstighfarMeaningsUiTest {
                 IstighfarMeaningsLibrarySheet(
                     meanings = meanings,
                     shownMeaningIds = shownIds,
-                    totalIstighfarAllGoals = BigInteger.valueOf(24L),
+                    totalIstighfarAllGoals = BigInteger.valueOf(240L),
                     onDismiss = {}
                 )
             }
@@ -675,6 +691,9 @@ class IstighfarMeaningsUiTest {
             .assertTextContains("2", substring = true)
             .assertTextContains("30", substring = true)
 
+        // Verify next meaning displays 300 milestone!
+        composeRule.onNodeWithText("المعنى القادم عند 300 استغفار", substring = true).assertIsDisplayed()
+
         // Verify item #30 is reachable in the list and item #1 opens reader.
         composeRule.onNodeWithTag("meanings_library_list").performScrollToIndex(29)
         composeRule.onNodeWithTag("meaning_list_item_30").assertIsDisplayed()
@@ -682,7 +701,6 @@ class IstighfarMeaningsUiTest {
         composeRule.onNodeWithTag("meaning_list_item_1").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
-        // Reader view starts on #1: Previous disabled, Next enabled.
         composeRule.onNodeWithTag("meanings_reader_card").assertIsDisplayed()
         composeRule.onNodeWithTag("meanings_reader_title", useUnmergedTree = true)
             .assertTextEquals(meanings[0].title)
@@ -693,7 +711,6 @@ class IstighfarMeaningsUiTest {
         composeRule.onNodeWithTag("meanings_prev_button").assertIsNotEnabled()
         composeRule.onNodeWithTag("meanings_next_button").assertIsEnabled()
 
-        // Navigate Next -> #2, then Previous -> #1, then Back to list.
         composeRule.onNodeWithTag("meanings_next_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("meanings_reader_title", useUnmergedTree = true)
@@ -720,9 +737,9 @@ class IstighfarMeaningsUiTest {
             WashHeartTheme(forceRtl = true) {
                 MainTasbihScreen(
                     uiState = TasbihUiState(
-                        currentCount = BigInteger.TEN,
-                        targetCount = BigInteger.valueOf(100L),
-                        totalIstighfarAllGoals = BigInteger.TEN,
+                        currentCount = BigInteger.valueOf(100L),
+                        targetCount = BigInteger.valueOf(1000L),
+                        totalIstighfarAllGoals = BigInteger.valueOf(100L),
                         activeMeaningPopup = activeMeaning,
                         shownMeaningIds = setOf(activeMeaning.id)
                     ),

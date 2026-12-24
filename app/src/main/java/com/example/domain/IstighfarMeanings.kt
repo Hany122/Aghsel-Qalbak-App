@@ -316,8 +316,8 @@ object IstighfarBatch01 {
  * Future batches can be appended to [registeredBatches] without modifying display logic.
  */
 object IstighfarMeaningsLibrary {
-    const val ISTIGHFAR_PER_MEANING = 10L
-    private val BIG_TEN: BigInteger = BigInteger.valueOf(ISTIGHFAR_PER_MEANING)
+    const val ISTIGHFAR_PER_MEANING = 100L
+    private val BIG_INTERVAL: BigInteger = BigInteger.valueOf(ISTIGHFAR_PER_MEANING)
 
     val registeredBatches: List<IstighfarMeaningBatch> = listOf(
         IstighfarBatch01.batch
@@ -344,11 +344,39 @@ object IstighfarMeaningsLibrary {
         return uniqueIds.size != raw.size || uniqueNumbers.size != raw.size
     }
 
-    fun eligibleMeaningSlot(totalIstighfarAllGoals: BigInteger): Long {
-        if (totalIstighfarAllGoals < BIG_TEN) return 0L
-        val slot = totalIstighfarAllGoals.divide(BIG_TEN)
+    /**
+     * Returns the current 100-istighfar milestone index (e.g., 0 for 0..99, 1 for 100..199, 30 for 3000..3099).
+     */
+    fun milestoneForCount(totalIstighfarAllGoals: BigInteger): Long {
+        if (totalIstighfarAllGoals < BIG_INTERVAL) return 0L
+        val slot = totalIstighfarAllGoals.divide(BIG_INTERVAL)
         val maxLong = BigInteger.valueOf(Long.MAX_VALUE)
         return slot.min(maxLong).toLong()
+    }
+
+    fun eligibleMeaningSlot(totalIstighfarAllGoals: BigInteger): Long =
+        milestoneForCount(totalIstighfarAllGoals)
+
+    /**
+     * Returns the next unshown meaning ONLY when [newTotalIstighfar] actually crosses
+     * a new multiple of [ISTIGHFAR_PER_MEANING] beyond both [previousTotalIstighfar]
+     * and [lastTriggeredMilestone]. Prevents catch-up spam on existing high counters
+     * (e.g., 3022 -> 3023 stays silent until 3100).
+     */
+    fun meaningOnMilestoneCrossed(
+        previousTotalIstighfar: BigInteger,
+        newTotalIstighfar: BigInteger,
+        lastTriggeredMilestone: Long,
+        shownMeaningIds: Set<String>,
+        meanings: List<IstighfarMeaning> = allMeanings
+    ): Pair<IstighfarMeaning, Long>? {
+        if (newTotalIstighfar <= previousTotalIstighfar) return null
+        val prevMilestone = milestoneForCount(previousTotalIstighfar)
+        val newMilestone = milestoneForCount(newTotalIstighfar)
+        val effectiveGate = maxOf(prevMilestone, lastTriggeredMilestone.coerceAtLeast(0L))
+        if (newMilestone <= effectiveGate) return null
+        val nextMeaning = meanings.firstOrNull { it.id !in shownMeaningIds } ?: return null
+        return nextMeaning to newMilestone
     }
 
     fun nextUnshownEligibleMeaning(
@@ -356,16 +384,22 @@ object IstighfarMeaningsLibrary {
         shownMeaningIds: Set<String>,
         meanings: List<IstighfarMeaning> = allMeanings
     ): IstighfarMeaning? {
-        val maxEligibleNumber = eligibleMeaningSlot(totalIstighfarAllGoals)
+        val maxEligibleNumber = milestoneForCount(totalIstighfarAllGoals)
         if (maxEligibleNumber <= 0L) return null
         return meanings.firstOrNull { meaning ->
             meaning.number.toLong() <= maxEligibleNumber && meaning.id !in shownMeaningIds
         }
     }
 
-    fun nextMeaningThreshold(shownMeaningIds: Set<String>, meanings: List<IstighfarMeaning> = allMeanings): Long? {
-        val next = meanings.firstOrNull { it.id !in shownMeaningIds } ?: return null
-        return next.number.toLong() * ISTIGHFAR_PER_MEANING
+    fun nextMeaningThreshold(
+        shownMeaningIds: Set<String>,
+        meanings: List<IstighfarMeaning> = allMeanings,
+        totalIstighfarAllGoals: BigInteger = BigInteger.ZERO
+    ): Long? {
+        val hasRemaining = meanings.any { it.id !in shownMeaningIds }
+        if (!hasRemaining) return null
+        val currentMilestone = milestoneForCount(totalIstighfarAllGoals)
+        return (currentMilestone + 1L) * ISTIGHFAR_PER_MEANING
     }
 
     fun serializeShownIds(ids: Set<String>): String {

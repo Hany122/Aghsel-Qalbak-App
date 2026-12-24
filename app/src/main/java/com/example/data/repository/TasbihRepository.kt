@@ -77,7 +77,8 @@ interface TasbihRepository {
     suspend fun saveMeaningsProgress(
         lastShownMeaningId: String?,
         lastShownMeaningNumber: Int,
-        shownMeaningIdsRaw: String
+        shownMeaningIdsRaw: String,
+        lastShownMeaningMilestone: Long = 0L
     )
     suspend fun recordCompletedWird(dhikrText: String, count: BigInteger, targetCount: BigInteger)
     suspend fun incrementDhikrUsage(dhikrText: String, delta: Long)
@@ -266,12 +267,14 @@ class DefaultTasbihRepository(
     override suspend fun saveMeaningsProgress(
         lastShownMeaningId: String?,
         lastShownMeaningNumber: Int,
-        shownMeaningIdsRaw: String
+        shownMeaningIdsRaw: String,
+        lastShownMeaningMilestone: Long
     ) {
         preferences.saveMeaningsProgress(
             lastShownMeaningId = lastShownMeaningId,
             lastShownMeaningNumber = lastShownMeaningNumber,
-            shownMeaningIdsRaw = shownMeaningIdsRaw
+            shownMeaningIdsRaw = shownMeaningIdsRaw,
+            lastShownMeaningMilestone = lastShownMeaningMilestone
         )
     }
 
@@ -463,6 +466,7 @@ class DefaultTasbihRepository(
                 put("goalHistoryRaw", state.goalHistoryRaw)
                 put("lastShownMeaningId", state.lastShownMeaningId ?: JSONObject.NULL)
                 put("lastShownMeaningNumber", state.lastShownMeaningNumber.coerceAtLeast(0))
+                put("lastShownMeaningMilestone", state.lastShownMeaningMilestone.coerceAtLeast(0L))
                 put("shownMeaningIdsRaw", state.shownMeaningIdsRaw)
             })
 
@@ -581,7 +585,7 @@ class DefaultTasbihRepository(
                     goodDeedsCount = TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("goodDeedsCountText", ""))
                         ?: BigInteger.ZERO,
                     sinsCalculationMode = SinsCalculationMode.fromId(
-                        s.optString("sinsCalculationMode", SinsCalculationMode.DEFINED_BALANCE.id)
+                        s.optString("sinsCalculationMode", SinsCalculationMode.OPEN_DECREMENT.id)
                     ),
                     definedSinsInitialBalance = TasbihNumberUtils.parseNonNegativeBigInteger(
                         s.optString("definedSinsInitialBalanceText", "")
@@ -625,6 +629,7 @@ class DefaultTasbihRepository(
                     goalHistoryRaw = s.optString("goalHistoryRaw", ""),
                     lastShownMeaningId = if (s.isNull("lastShownMeaningId")) null else s.optString("lastShownMeaningId", "").takeIf { it.isNotBlank() },
                     lastShownMeaningNumber = s.optInt("lastShownMeaningNumber", 0).coerceAtLeast(0),
+                    lastShownMeaningMilestone = s.optLong("lastShownMeaningMilestone", 0L).coerceAtLeast(0L),
                     shownMeaningIdsRaw = s.optString("shownMeaningIdsRaw", "")
                 )
                 preferences.restoreSnapshot(snapshot)

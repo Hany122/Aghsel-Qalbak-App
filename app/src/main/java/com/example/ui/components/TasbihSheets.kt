@@ -672,7 +672,7 @@ fun SettingsSheet(
     isNightModeEnabled: Boolean,
     heartScale: Float,
     heartPosition: HeartPosition,
-    sinsCalculationMode: SinsCalculationMode = SinsCalculationMode.DEFINED_BALANCE,
+    sinsCalculationMode: SinsCalculationMode = SinsCalculationMode.OPEN_DECREMENT,
     definedSinsInitialBalance: BigInteger = BigInteger.ZERO,
     sinsCount: BigInteger = BigInteger.ZERO,
     openSinsCounter: BigInteger = BigInteger.ZERO,
@@ -1444,6 +1444,31 @@ fun SettingsSheet(
                         val isOpenSelected = sinsCalculationMode == SinsCalculationMode.OPEN_DECREMENT
 
                         OutlinedButton(
+                            onClick = { onSetSinsCalculationMode(SinsCalculationMode.OPEN_DECREMENT) },
+                            border = BorderStroke(
+                                1.2.dp,
+                                if (isOpenSelected) PureRuby else SubtleBorder
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = if (isOpenSelected) PureRuby.copy(alpha = 0.16f) else Color.Transparent,
+                                contentColor = if (isOpenSelected) SoftDanger else MutedSilver
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("sins_mode_open_decrement_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.sins_mode_open_decrement_default),
+                                fontFamily = ReadexProFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.5.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+
+                        OutlinedButton(
                             onClick = { onSetSinsCalculationMode(SinsCalculationMode.DEFINED_BALANCE) },
                             border = BorderStroke(
                                 1.2.dp,
@@ -1461,30 +1486,6 @@ fun SettingsSheet(
                         ) {
                             Text(
                                 text = stringResource(R.string.sins_mode_defined_balance),
-                                fontFamily = ReadexProFontFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 12.5.sp
-                            )
-                        }
-
-                        OutlinedButton(
-                            onClick = { onSetSinsCalculationMode(SinsCalculationMode.OPEN_DECREMENT) },
-                            border = BorderStroke(
-                                1.2.dp,
-                                if (isOpenSelected) PureRuby else SubtleBorder
-                            ),
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                containerColor = if (isOpenSelected) PureRuby.copy(alpha = 0.16f) else Color.Transparent,
-                                contentColor = if (isOpenSelected) SoftDanger else MutedSilver
-                            ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("sins_mode_open_decrement_button")
-                        ) {
-                            Text(
-                                text = stringResource(R.string.sins_mode_open_decrement),
                                 fontFamily = ReadexProFontFamily,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 12.5.sp

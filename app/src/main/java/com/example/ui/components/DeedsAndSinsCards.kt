@@ -455,7 +455,7 @@ fun GoodDeedsDetailsDialog(
 @Composable
 fun SinsDetailsDialog(
     currentSinsValue: BigInteger,
-    sinsCalculationMode: SinsCalculationMode = SinsCalculationMode.DEFINED_BALANCE,
+    sinsCalculationMode: SinsCalculationMode = SinsCalculationMode.OPEN_DECREMENT,
     currentGoalDecreases: BigInteger,
     totalDecreasesAllGoals: BigInteger,
     goalHistory: List<GoalDeedsSummary>,
@@ -465,7 +465,13 @@ fun SinsDetailsDialog(
     val modeLabel = stringResource(
         when (sinsCalculationMode) {
             SinsCalculationMode.DEFINED_BALANCE -> R.string.sins_mode_defined_balance
-            SinsCalculationMode.OPEN_DECREMENT -> R.string.sins_mode_open_decrement
+            SinsCalculationMode.OPEN_DECREMENT -> R.string.sins_mode_open_decrement_default
+        }
+    )
+    val modeDesc = stringResource(
+        when (sinsCalculationMode) {
+            SinsCalculationMode.DEFINED_BALANCE -> R.string.sins_mode_defined_desc
+            SinsCalculationMode.OPEN_DECREMENT -> R.string.sins_mode_open_desc
         }
     )
 
@@ -482,6 +488,17 @@ fun SinsDetailsDialog(
             value = modeLabel,
             valueColor = SoftMoonGold,
             valueTag = "details_sins_mode"
+        )
+        Text(
+            text = modeDesc,
+            fontFamily = ReadexProFontFamily,
+            fontSize = 11.5.sp,
+            lineHeight = 17.sp,
+            color = MutedSilver,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("details_sins_mode_desc")
         )
         DetailStatRow(
             label = stringResource(R.string.label_current_sins_balance),
