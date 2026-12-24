@@ -238,7 +238,8 @@ private class SpeedTestFakeRepository(
         targetCount: BigInteger,
         healingSpotsRaw: String,
         crossedGoal: Boolean,
-        createdAtMillis: Long
+        createdAtMillis: Long,
+        goalId: Long
     ): Result<Boolean> = Result.success(true)
 
     override suspend fun exportBackupJson(): String = "{}"

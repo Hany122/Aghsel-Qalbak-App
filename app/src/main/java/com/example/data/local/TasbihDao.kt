@@ -144,4 +144,98 @@ interface TasbihDao {
             deleteWirdSessionByIdInternal(insertedWirdId)
         }
     }
+
+    @Query("SELECT * FROM awrad_goals ORDER BY createdAtMillis ASC, id ASC")
+    fun observeGoals(): Flow<List<WirdGoalEntity>>
+
+    @Query("SELECT * FROM awrad_goals ORDER BY createdAtMillis ASC, id ASC")
+    suspend fun getAllGoalsOnce(): List<WirdGoalEntity>
+
+    @Query("SELECT * FROM awrad_goals WHERE id = :id LIMIT 1")
+    suspend fun getGoalById(id: Long): WirdGoalEntity?
+
+    @Query("SELECT COUNT(*) FROM awrad_goals")
+    suspend fun countGoals(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertGoal(goal: WirdGoalEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertGoals(goals: List<WirdGoalEntity>)
+
+    @Update
+    suspend fun updateGoal(goal: WirdGoalEntity)
+
+    @Query("DELETE FROM awrad_goals WHERE id = :id")
+    suspend fun deleteGoalById(id: Long)
+
+    @Query(
+        """
+        UPDATE awrad_goals
+        SET currentCountText = :currentCountText,
+            healingSpotsRaw = :healingSpotsRaw,
+            currentGoalIstighfarText = :currentGoalIstighfarText,
+            currentGoalSinsDecreasedText = :currentGoalSinsDecreasedText,
+            status = :status,
+            updatedAtMillis = :updatedAtMillis
+        WHERE id = :goalId
+        """
+    )
+    suspend fun updateGoalProgress(
+        goalId: Long,
+        currentCountText: String,
+        healingSpotsRaw: String,
+        currentGoalIstighfarText: String,
+        currentGoalSinsDecreasedText: String,
+        status: String,
+        updatedAtMillis: Long
+    )
+
+    @Query(
+        """
+        UPDATE awrad_goals
+        SET targetCountText = :targetCountText,
+            status = :status,
+            updatedAtMillis = :updatedAtMillis
+        WHERE id = :goalId
+        """
+    )
+    suspend fun updateGoalTarget(
+        goalId: Long,
+        targetCountText: String,
+        status: String,
+        updatedAtMillis: Long
+    )
+
+    @Query(
+        """
+        UPDATE awrad_goals
+        SET dhikrText = :dhikrText,
+            targetCountText = :targetCountText,
+            status = :status,
+            updatedAtMillis = :updatedAtMillis
+        WHERE id = :goalId
+        """
+    )
+    suspend fun updateGoalDhikrAndTarget(
+        goalId: Long,
+        dhikrText: String,
+        targetCountText: String,
+        status: String,
+        updatedAtMillis: Long
+    )
+
+    @Query(
+        """
+        UPDATE awrad_goals
+        SET status = :status,
+            updatedAtMillis = :updatedAtMillis
+        WHERE id = :goalId
+        """
+    )
+    suspend fun updateGoalStatus(
+        goalId: Long,
+        status: String,
+        updatedAtMillis: Long
+    )
 }

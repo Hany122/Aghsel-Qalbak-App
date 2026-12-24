@@ -209,7 +209,13 @@ class MainActivity : ComponentActivity() {
                                 viewModel.addExternalDhikrCount(rawInput = rawInput, operationId = operationId)
                             },
                             onClearExternalAddError = viewModel::clearExternalAddError,
-                            onDismissMeaningPopup = viewModel::dismissMeaningPopup
+                            onDismissMeaningPopup = viewModel::dismissMeaningPopup,
+                            onCreateGoal = viewModel::createGoal,
+                            onActivateGoal = viewModel::activateGoal,
+                            onUpdateGoalTarget = viewModel::updateGoalTarget,
+                            onToggleGoalPaused = viewModel::toggleGoalPaused,
+                            onDeleteGoal = viewModel::deleteGoal,
+                            onRestoreDefaultSound = viewModel::restoreDefaultSoundSettings
                         )
                     }
 

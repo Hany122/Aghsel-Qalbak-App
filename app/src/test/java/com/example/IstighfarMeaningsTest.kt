@@ -245,7 +245,8 @@ private class MeaningsTestFakeRepository(
         targetCount: BigInteger,
         healingSpotsRaw: String,
         crossedGoal: Boolean,
-        createdAtMillis: Long
+        createdAtMillis: Long,
+        goalId: Long
     ): Result<Boolean> {
         if (failExternalSave) return Result.failure(IllegalStateException("Simulated save failure"))
         if (externalLogs.value.any { it.operationId == operationId }) return Result.success(false)

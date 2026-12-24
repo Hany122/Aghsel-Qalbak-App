@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Refresh
@@ -89,15 +90,18 @@ import com.example.domain.StatsPeriod
 import com.example.domain.TasbihNumberUtils
 import com.example.domain.TasbihSoundOption
 import com.example.domain.TasbihUiState
+import com.example.ui.components.AwradManagerSheet
 import com.example.ui.components.CircularTasbihCounter
 import com.example.ui.components.ClearHistoryConfirmDialog
 import com.example.ui.components.CompletionCelebrationDialog
+import com.example.ui.components.CreateGoalDialog
 import com.example.ui.components.DeleteDhikrConfirmDialog
 import com.example.ui.components.DhikrPickerSheet
 import com.example.ui.components.EditDhikrDialog
 import com.example.ui.components.ExternalDhikrAddDialog
 import com.example.ui.components.ExternalDhikrHistorySheet
 import com.example.ui.components.DeedsAndSinsHeaderRow
+import com.example.ui.components.GoalDetailsDialog
 import com.example.ui.components.GoodDeedsDetailsDialog
 import com.example.ui.components.HeartStageIndicatorDots
 import com.example.ui.components.IstighfarMeaningPopupOverlay
@@ -189,6 +193,12 @@ fun MainTasbihScreen(
     onAddExternalDhikr: (rawInput: String, operationId: String) -> Unit = { _, _ -> },
     onClearExternalAddError: () -> Unit = {},
     onDismissMeaningPopup: () -> Unit = {},
+    onCreateGoal: (dhikrText: String, rawTarget: String, description: String, activateImmediately: Boolean) -> Boolean = { _, _, _, _ -> false },
+    onActivateGoal: (Long) -> Unit = {},
+    onUpdateGoalTarget: (Long, String) -> Boolean = { _, _ -> false },
+    onToggleGoalPaused: (Long) -> Unit = {},
+    onDeleteGoal: (Long) -> Unit = {},
+    onRestoreDefaultSound: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val heartTapSource = remember { MutableInteractionSource() }
@@ -325,6 +335,10 @@ fun MainTasbihScreen(
                 ) {
                     TopUtilityBar(
                         glassCardAlpha = glassCardAlpha,
+                        onOpenAwrad = {
+                            dismissTooltip()
+                            onOpenSheet(ActiveSheet.AwradManager)
+                        },
                         onOpenHistory = {
                             dismissTooltip()
                             onOpenSheet(ActiveSheet.History)
@@ -549,6 +563,10 @@ fun MainTasbihScreen(
                 ) {
                     TopUtilityBar(
                         glassCardAlpha = glassCardAlpha,
+                        onOpenAwrad = {
+                            dismissTooltip()
+                            onOpenSheet(ActiveSheet.AwradManager)
+                        },
                         onOpenHistory = {
                             dismissTooltip()
                             onOpenSheet(ActiveSheet.History)
@@ -769,6 +787,7 @@ fun MainTasbihScreen(
                 onToggleSound = onToggleSound,
                 onSelectTasbihSoundOption = onSelectTasbihSoundOption,
                 onPreviewTasbihSoundOption = onPreviewTasbihSoundOption,
+                onRestoreDefaultSound = onRestoreDefaultSound,
                 onToggleHeartbeat = onToggleHeartbeat,
                 onToggleNightMode = onToggleNightMode,
                 onChangeHeartScale = onChangeHeartScale,
@@ -872,6 +891,41 @@ fun MainTasbihScreen(
             )
         }
 
+        ActiveSheet.AwradManager -> {
+            AwradManagerSheet(
+                goals = uiState.goals,
+                activeGoalId = uiState.activeGoalId,
+                onOpenCreateGoal = { onOpenSheet(ActiveSheet.CreateGoal) },
+                onSelectGoalDetails = { goalId -> onOpenSheet(ActiveSheet.GoalDetails(goalId)) },
+                onActivateGoal = onActivateGoal,
+                onDismiss = onCloseSheet
+            )
+        }
+
+        ActiveSheet.CreateGoal -> {
+            CreateGoalDialog(
+                onCreateGoal = onCreateGoal,
+                onDismiss = { onOpenSheet(ActiveSheet.AwradManager) }
+            )
+        }
+
+        is ActiveSheet.GoalDetails -> {
+            val selectedGoal = uiState.goals.firstOrNull { it.id == sheet.goalId }
+            if (selectedGoal != null) {
+                GoalDetailsDialog(
+                    goal = selectedGoal,
+                    isActive = selectedGoal.id == uiState.activeGoalId,
+                    canDelete = uiState.goals.size > 1,
+                    onActivateGoal = onActivateGoal,
+                    onUpdateTarget = onUpdateGoalTarget,
+                    onTogglePaused = onToggleGoalPaused,
+                    onDeleteGoal = onDeleteGoal,
+                    onBackToManager = { onOpenSheet(ActiveSheet.AwradManager) },
+                    onDismiss = onCloseSheet
+                )
+            }
+        }
+
         null -> Unit
     }
 
@@ -892,6 +946,7 @@ fun MainTasbihScreen(
 @Composable
 private fun TopUtilityBar(
     glassCardAlpha: Float,
+    onOpenAwrad: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenMeanings: () -> Unit,
     onRequestReset: () -> Unit,
@@ -903,6 +958,24 @@ private fun TopUtilityBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(
+                shape = CircleShape,
+                color = GlassOverlay.copy(alpha = glassCardAlpha),
+                border = BorderStroke(1.dp, SubtleBorder)
+            ) {
+                IconButton(
+                    onClick = onOpenAwrad,
+                    modifier = Modifier.testTag("open_awrad_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Bookmarks,
+                        contentDescription = stringResource(R.string.cd_open_awrad),
+                        tint = SoftMoonGold,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+            }
+
             Surface(
                 shape = CircleShape,
                 color = GlassOverlay.copy(alpha = glassCardAlpha),

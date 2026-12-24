@@ -119,10 +119,25 @@ class AndroidTasbihFeedbackPlayer(
     private val chimePcm: ShortArray by lazy { generateCompletionChimePcm(sampleRate = 22050) }
 
     init {
+        preloadDefaultDropletSfx()
         try {
             tts = TextToSpeech(appContext, this)
         } catch (_: Exception) {
             _ttsAvailable.value = false
+        }
+    }
+
+    private fun preloadDefaultDropletSfx() {
+        val defaultOption = TasbihSoundOption.WATER_DROP_DEFAULT
+        val rawRes = resolveTasbihSfxRawRes(defaultOption) ?: return
+        soundScope.launch {
+            synchronized(sfxPlayersLock) {
+                if (sfxPlayers[defaultOption] == null) {
+                    createPreparedSfxPlayer(defaultOption, rawRes)?.let { player ->
+                        sfxPlayers[defaultOption] = player
+                    }
+                }
+            }
         }
     }
 

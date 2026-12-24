@@ -39,7 +39,7 @@ data class StoredTasbihState(
     val playbackSpeedMultiplier: Float = PlaybackSpeedConfig.DEFAULT_MULTIPLIER,
     val continueAfterTarget: Boolean = false,
     val isVibrationEnabled: Boolean = true,
-    val isSoundEnabled: Boolean = false,
+    val isSoundEnabled: Boolean = true,
     val tasbihSoundOption: TasbihSoundOption = TasbihSoundOption.WATER_DROP_DEFAULT,
     val isHeartbeatEnabled: Boolean = true,
     val isNightModeEnabled: Boolean = true,
@@ -48,7 +48,7 @@ data class StoredTasbihState(
     val isDhikrVoiceEnabled: Boolean = false,
     val isIstighfarChantEnabled: Boolean = false,
     val isVoicePromptEnabled: Boolean = false,
-    val audioVolume: Float = 0.75f,
+    val audioVolume: Float = 0.65f,
     val customAudioUri: String? = null,
     val customAudioName: String? = null,
     val healingSpotsRaw: String = "",
@@ -68,7 +68,8 @@ data class StoredTasbihState(
     val lastShownMeaningId: String? = null,
     val lastShownMeaningNumber: Int = 0,
     val lastShownMeaningMilestone: Long = 0L,
-    val shownMeaningIdsRaw: String = ""
+    val shownMeaningIdsRaw: String = "",
+    val activeGoalId: Long? = null
 )
 
 interface TasbihPreferences {
@@ -120,6 +121,7 @@ interface TasbihPreferences {
         shownMeaningIdsRaw: String,
         lastShownMeaningMilestone: Long = 0L
     )
+    suspend fun saveActiveGoalId(goalId: Long?) = Unit
     suspend fun restoreSnapshot(snapshot: StoredTasbihState)
 }
 
@@ -169,6 +171,7 @@ class DataStoreTasbihPreferences(
         val LAST_SHOWN_MEANING_NUMBER = intPreferencesKey("last_shown_meaning_number")
         val LAST_SHOWN_MEANING_MILESTONE = longPreferencesKey("last_shown_meaning_milestone")
         val SHOWN_MEANING_IDS_JSON = stringPreferencesKey("shown_meaning_ids_json")
+        val ACTIVE_GOAL_ID = longPreferencesKey("active_goal_id")
     }
 
     override val stateFlow: Flow<StoredTasbihState> = context.tasbihDataStore.data
@@ -207,7 +210,7 @@ class DataStoreTasbihPreferences(
                 ),
                 continueAfterTarget = prefs[Keys.CONTINUE_AFTER_TARGET] ?: false,
                 isVibrationEnabled = prefs[Keys.VIBRATION_ENABLED] ?: true,
-                isSoundEnabled = prefs[Keys.SOUND_ENABLED] ?: false,
+                isSoundEnabled = prefs[Keys.SOUND_ENABLED] ?: true,
                 tasbihSoundOption = TasbihSoundOption.fromId(prefs[Keys.TASBIH_SOUND_OPTION]),
                 isHeartbeatEnabled = prefs[Keys.HEARTBEAT_ENABLED] ?: true,
                 isNightModeEnabled = prefs[Keys.NIGHT_MODE_ENABLED] ?: true,
@@ -217,7 +220,7 @@ class DataStoreTasbihPreferences(
                 isDhikrVoiceEnabled = prefs[Keys.DHIKR_VOICE_ENABLED] ?: false,
                 isIstighfarChantEnabled = prefs[Keys.ISTIGHFAR_CHANT_ENABLED] ?: false,
                 isVoicePromptEnabled = prefs[Keys.VOICE_PROMPT_ENABLED] ?: false,
-                audioVolume = (prefs[Keys.AUDIO_VOLUME] ?: 0.75f).coerceIn(0f, 1f),
+                audioVolume = (prefs[Keys.AUDIO_VOLUME] ?: 0.65f).coerceIn(0f, 1f),
                 customAudioUri = prefs[Keys.CUSTOM_AUDIO_URI],
                 customAudioName = prefs[Keys.CUSTOM_AUDIO_NAME],
                 healingSpotsRaw = prefs[Keys.HEALING_SPOTS_RAW] ?: "",
@@ -259,7 +262,8 @@ class DataStoreTasbihPreferences(
                 lastShownMeaningId = prefs[Keys.LAST_SHOWN_MEANING_ID],
                 lastShownMeaningNumber = (prefs[Keys.LAST_SHOWN_MEANING_NUMBER] ?: 0).coerceAtLeast(0),
                 lastShownMeaningMilestone = (prefs[Keys.LAST_SHOWN_MEANING_MILESTONE] ?: 0L).coerceAtLeast(0L),
-                shownMeaningIdsRaw = prefs[Keys.SHOWN_MEANING_IDS_JSON] ?: ""
+                shownMeaningIdsRaw = prefs[Keys.SHOWN_MEANING_IDS_JSON] ?: "",
+                activeGoalId = prefs[Keys.ACTIVE_GOAL_ID]
             )
         }
 
@@ -507,6 +511,16 @@ class DataStoreTasbihPreferences(
         }
     }
 
+    override suspend fun saveActiveGoalId(goalId: Long?) {
+        context.tasbihDataStore.edit { prefs ->
+            if (goalId == null || goalId <= 0L) {
+                prefs.remove(Keys.ACTIVE_GOAL_ID)
+            } else {
+                prefs[Keys.ACTIVE_GOAL_ID] = goalId
+            }
+        }
+    }
+
     override suspend fun restoreSnapshot(snapshot: StoredTasbihState) {
         val safeCurrent = if (snapshot.currentCount >= BigInteger.ZERO) snapshot.currentCount else BigInteger.ZERO
         val safeTarget = if (snapshot.targetCount > BigInteger.ZERO) snapshot.targetCount else BigInteger.ONE
@@ -558,6 +572,11 @@ class DataStoreTasbihPreferences(
             prefs[Keys.LAST_SHOWN_MEANING_NUMBER] = snapshot.lastShownMeaningNumber.coerceAtLeast(0)
             prefs[Keys.LAST_SHOWN_MEANING_MILESTONE] = snapshot.lastShownMeaningMilestone.coerceAtLeast(0L)
             prefs[Keys.SHOWN_MEANING_IDS_JSON] = snapshot.shownMeaningIdsRaw
+            if (snapshot.activeGoalId == null || snapshot.activeGoalId <= 0L) {
+                prefs.remove(Keys.ACTIVE_GOAL_ID)
+            } else {
+                prefs[Keys.ACTIVE_GOAL_ID] = snapshot.activeGoalId
+            }
         }
     }
 }

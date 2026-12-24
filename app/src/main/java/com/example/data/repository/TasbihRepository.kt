@@ -7,9 +7,12 @@ import com.example.data.local.ExternalDhikrLogEntity
 import com.example.data.local.StoredTasbihState
 import com.example.data.local.TasbihDao
 import com.example.data.local.TasbihPreferences
+import com.example.data.local.WirdGoalEntity
+import com.example.data.local.WirdGoalStatus
 import com.example.data.local.WirdSessionEntity
 import com.example.data.local.effectiveAddedCountBig
 import com.example.data.local.effectiveCountBig
+import com.example.data.local.effectiveCurrentCountBig
 import com.example.data.local.effectiveNewCountBig
 import com.example.data.local.effectivePreviousCountBig
 import com.example.data.local.effectiveTargetBig
@@ -24,6 +27,7 @@ import com.example.domain.TasbihPresets
 import com.example.domain.TasbihSoundOption
 import com.example.domain.TasbihStatisticsCalculator
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
@@ -36,6 +40,8 @@ interface TasbihRepository {
     val dhikrConfigs: Flow<List<DhikrConfigEntity>>
     val dailyLogs: Flow<List<DailyLogEntity>>
     val externalDhikrLogs: Flow<List<ExternalDhikrLogEntity>>
+    val goals: Flow<List<WirdGoalEntity>>
+        get() = emptyFlow()
 
     suspend fun ensureSeedAdhkar()
     suspend fun saveCount(currentCount: BigInteger, totalLifetimeCount: BigInteger)
@@ -98,8 +104,41 @@ interface TasbihRepository {
         targetCount: BigInteger,
         healingSpotsRaw: String,
         crossedGoal: Boolean,
-        createdAtMillis: Long
+        createdAtMillis: Long,
+        goalId: Long = 0L
     ): Result<Boolean>
+    suspend fun saveActiveGoalId(goalId: Long?) = Unit
+    suspend fun createGoal(goal: WirdGoalEntity): Long = 0L
+    suspend fun getAllGoalsOnce(): List<WirdGoalEntity> = emptyList()
+    suspend fun getGoalById(goalId: Long): WirdGoalEntity? = null
+    suspend fun updateGoalProgress(
+        goalId: Long,
+        currentCount: BigInteger,
+        healingSpotsRaw: String,
+        currentGoalIstighfarCount: BigInteger,
+        currentGoalSinsDecreased: BigInteger,
+        status: WirdGoalStatus,
+        updatedAtMillis: Long
+    ) = Unit
+    suspend fun updateGoalTarget(
+        goalId: Long,
+        targetCount: BigInteger,
+        status: WirdGoalStatus,
+        updatedAtMillis: Long
+    ) = Unit
+    suspend fun updateGoalDhikrAndTarget(
+        goalId: Long,
+        dhikrText: String,
+        targetCount: BigInteger,
+        status: WirdGoalStatus,
+        updatedAtMillis: Long
+    ) = Unit
+    suspend fun updateGoalStatus(
+        goalId: Long,
+        status: WirdGoalStatus,
+        updatedAtMillis: Long
+    ) = Unit
+    suspend fun deleteGoal(goalId: Long) = Unit
     suspend fun exportBackupJson(): String
     suspend fun importBackupJson(jsonString: String): Result<Int>
 }
@@ -115,6 +154,7 @@ class DefaultTasbihRepository(
     override val dhikrConfigs: Flow<List<DhikrConfigEntity>> = dao.observeDhikrConfigs()
     override val dailyLogs: Flow<List<DailyLogEntity>> = dao.observeDailyLogs()
     override val externalDhikrLogs: Flow<List<ExternalDhikrLogEntity>> = dao.observeExternalDhikrLogs()
+    override val goals: Flow<List<WirdGoalEntity>> = dao.observeGoals()
 
     override suspend fun ensureSeedAdhkar() {
         if (dao.countDhikrConfigs() == 0) {
@@ -347,7 +387,8 @@ class DefaultTasbihRepository(
         targetCount: BigInteger,
         healingSpotsRaw: String,
         crossedGoal: Boolean,
-        createdAtMillis: Long
+        createdAtMillis: Long,
+        goalId: Long
     ): Result<Boolean> {
         if (operationId.isBlank() || addedCount <= BigInteger.ZERO) {
             return Result.failure(IllegalArgumentException("Invalid external dhikr addition"))
@@ -364,7 +405,8 @@ class DefaultTasbihRepository(
             newCountText = newCount.coerceAtLeast(BigInteger.ZERO).toString(),
             targetCountText = safeTarget.toString(),
             operationType = ExternalDhikrLogEntity.TYPE_EXTERNAL_ADDITION,
-            createdAtMillis = createdAtMillis
+            createdAtMillis = createdAtMillis,
+            goalId = goalId
         )
         val completedWird = if (crossedGoal) {
             WirdSessionEntity(
@@ -418,12 +460,94 @@ class DefaultTasbihRepository(
         }
     }
 
+    override suspend fun saveActiveGoalId(goalId: Long?) {
+        preferences.saveActiveGoalId(goalId)
+    }
+
+    override suspend fun createGoal(goal: WirdGoalEntity): Long = dao.insertGoal(goal)
+
+    override suspend fun getAllGoalsOnce(): List<WirdGoalEntity> = dao.getAllGoalsOnce()
+
+    override suspend fun getGoalById(goalId: Long): WirdGoalEntity? = dao.getGoalById(goalId)
+
+    override suspend fun updateGoalProgress(
+        goalId: Long,
+        currentCount: BigInteger,
+        healingSpotsRaw: String,
+        currentGoalIstighfarCount: BigInteger,
+        currentGoalSinsDecreased: BigInteger,
+        status: WirdGoalStatus,
+        updatedAtMillis: Long
+    ) {
+        if (goalId <= 0L) return
+        dao.updateGoalProgress(
+            goalId = goalId,
+            currentCountText = currentCount.max(BigInteger.ZERO).toString(),
+            healingSpotsRaw = healingSpotsRaw,
+            currentGoalIstighfarText = currentGoalIstighfarCount.max(BigInteger.ZERO).toString(),
+            currentGoalSinsDecreasedText = currentGoalSinsDecreased.max(BigInteger.ZERO).toString(),
+            status = status.id,
+            updatedAtMillis = updatedAtMillis
+        )
+    }
+
+    override suspend fun updateGoalTarget(
+        goalId: Long,
+        targetCount: BigInteger,
+        status: WirdGoalStatus,
+        updatedAtMillis: Long
+    ) {
+        if (goalId <= 0L) return
+        dao.updateGoalTarget(
+            goalId = goalId,
+            targetCountText = if (targetCount > BigInteger.ZERO) targetCount.toString() else "1",
+            status = status.id,
+            updatedAtMillis = updatedAtMillis
+        )
+    }
+
+    override suspend fun updateGoalDhikrAndTarget(
+        goalId: Long,
+        dhikrText: String,
+        targetCount: BigInteger,
+        status: WirdGoalStatus,
+        updatedAtMillis: Long
+    ) {
+        if (goalId <= 0L) return
+        dao.updateGoalDhikrAndTarget(
+            goalId = goalId,
+            dhikrText = dhikrText,
+            targetCountText = if (targetCount > BigInteger.ZERO) targetCount.toString() else "1",
+            status = status.id,
+            updatedAtMillis = updatedAtMillis
+        )
+    }
+
+    override suspend fun updateGoalStatus(
+        goalId: Long,
+        status: WirdGoalStatus,
+        updatedAtMillis: Long
+    ) {
+        if (goalId <= 0L) return
+        dao.updateGoalStatus(
+            goalId = goalId,
+            status = status.id,
+            updatedAtMillis = updatedAtMillis
+        )
+    }
+
+    override suspend fun deleteGoal(goalId: Long) {
+        if (goalId <= 0L) return
+        dao.deleteGoalById(goalId)
+    }
+
     override suspend fun exportBackupJson(): String {
         val state = preferences.stateFlow.first()
         val sessions = dao.getAllWirdSessionsOnce()
         val configs = dao.getAllDhikrConfigsOnce()
         val logs = dao.getAllDailyLogsOnce()
         val externalLogs = dao.getAllExternalDhikrLogsOnce()
+        val allGoals = dao.getAllGoalsOnce()
 
         val root = JSONObject().apply {
             put("version", 1)
@@ -468,6 +592,7 @@ class DefaultTasbihRepository(
                 put("lastShownMeaningNumber", state.lastShownMeaningNumber.coerceAtLeast(0))
                 put("lastShownMeaningMilestone", state.lastShownMeaningMilestone.coerceAtLeast(0L))
                 put("shownMeaningIdsRaw", state.shownMeaningIdsRaw)
+                put("activeGoalId", state.activeGoalId ?: JSONObject.NULL)
             })
 
             put("dhikrConfigs", JSONArray().apply {
@@ -524,6 +649,25 @@ class DefaultTasbihRepository(
                         put("targetCountText", e.effectiveTargetCountBig.toString())
                         put("operationType", e.operationType)
                         put("createdAtMillis", e.createdAtMillis)
+                        put("goalId", e.goalId)
+                    })
+                }
+            })
+
+            put("awradGoals", JSONArray().apply {
+                allGoals.forEach { g ->
+                    put(JSONObject().apply {
+                        put("id", g.id)
+                        put("dhikrText", g.dhikrText)
+                        put("targetCountText", g.effectiveTargetBig.toString())
+                        put("currentCountText", g.effectiveCurrentCountBig.toString())
+                        put("description", g.description)
+                        put("status", g.status)
+                        put("healingSpotsRaw", g.healingSpotsRaw)
+                        put("currentGoalIstighfarText", g.currentGoalIstighfarText)
+                        put("currentGoalSinsDecreasedText", g.currentGoalSinsDecreasedText)
+                        put("createdAtMillis", g.createdAtMillis)
+                        put("updatedAtMillis", g.updatedAtMillis)
                     })
                 }
             })
@@ -566,7 +710,7 @@ class DefaultTasbihRepository(
                     ),
                     continueAfterTarget = s.optBoolean("continueAfterTarget", false),
                     isVibrationEnabled = s.optBoolean("isVibrationEnabled", true),
-                    isSoundEnabled = s.optBoolean("isSoundEnabled", false),
+                    isSoundEnabled = s.optBoolean("isSoundEnabled", true),
                     tasbihSoundOption = TasbihSoundOption.fromId(
                         s.optString("tasbihSoundOption", TasbihSoundOption.WATER_DROP_DEFAULT.id)
                     ),
@@ -579,7 +723,7 @@ class DefaultTasbihRepository(
                     isDhikrVoiceEnabled = s.optBoolean("isDhikrVoiceEnabled", false),
                     isIstighfarChantEnabled = s.optBoolean("isIstighfarChantEnabled", false),
                     isVoicePromptEnabled = s.optBoolean("isVoicePromptEnabled", false),
-                    audioVolume = s.optDouble("audioVolume", 0.75).toFloat().coerceIn(0f, 1f),
+                    audioVolume = s.optDouble("audioVolume", 0.65).toFloat().coerceIn(0f, 1f),
                     healingSpotsRaw = s.optString("healingSpotsRaw", ""),
                     totalLifetimeCount = lifetimeBig,
                     goodDeedsCount = TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("goodDeedsCountText", ""))
@@ -630,7 +774,8 @@ class DefaultTasbihRepository(
                     lastShownMeaningId = if (s.isNull("lastShownMeaningId")) null else s.optString("lastShownMeaningId", "").takeIf { it.isNotBlank() },
                     lastShownMeaningNumber = s.optInt("lastShownMeaningNumber", 0).coerceAtLeast(0),
                     lastShownMeaningMilestone = s.optLong("lastShownMeaningMilestone", 0L).coerceAtLeast(0L),
-                    shownMeaningIdsRaw = s.optString("shownMeaningIdsRaw", "")
+                    shownMeaningIdsRaw = s.optString("shownMeaningIdsRaw", ""),
+                    activeGoalId = if (s.isNull("activeGoalId")) null else s.optLong("activeGoalId").takeIf { it > 0L }
                 )
                 preferences.restoreSnapshot(snapshot)
                 restoredCount++
@@ -744,12 +889,51 @@ class DefaultTasbihRepository(
                                 "operationType",
                                 ExternalDhikrLogEntity.TYPE_EXTERNAL_ADDITION
                             ),
-                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
+                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+                            goalId = obj.optLong("goalId", 0L).coerceAtLeast(0L)
                         )
                     )
                 }
                 if (toInsert.isNotEmpty()) {
                     dao.insertExternalDhikrLogs(toInsert)
+                    restoredCount += toInsert.size
+                }
+            }
+
+            root.optJSONArray("awradGoals")?.let { arr ->
+                val existingKeys = dao.getAllGoalsOnce()
+                    .map { Triple(it.dhikrText, it.createdAtMillis, it.targetCountText) }
+                    .toSet()
+                val toInsert = mutableListOf<WirdGoalEntity>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val text = obj.optString("dhikrText", "").trim()
+                    if (text.isEmpty()) continue
+                    val targetText = (TasbihNumberUtils.parsePositiveBigInteger(obj.optString("targetCountText", "100"))
+                        ?: BigInteger.valueOf(100L)).toString()
+                    val currentText = (TasbihNumberUtils.parseNonNegativeBigInteger(obj.optString("currentCountText", "0"))
+                        ?: BigInteger.ZERO).toString()
+                    val createdAt = obj.optLong("createdAtMillis", System.currentTimeMillis())
+                    val key = Triple(text, createdAt, targetText)
+                    if (key in existingKeys) continue
+                    toInsert.add(
+                        WirdGoalEntity(
+                            id = obj.optLong("id", 0L).takeIf { it > 0L } ?: 0L,
+                            dhikrText = text,
+                            targetCountText = targetText,
+                            currentCountText = currentText,
+                            description = obj.optString("description", ""),
+                            status = WirdGoalStatus.fromId(obj.optString("status", WirdGoalStatus.ACTIVE.id)).id,
+                            healingSpotsRaw = obj.optString("healingSpotsRaw", ""),
+                            currentGoalIstighfarText = obj.optString("currentGoalIstighfarText", "0"),
+                            currentGoalSinsDecreasedText = obj.optString("currentGoalSinsDecreasedText", "0"),
+                            createdAtMillis = createdAt,
+                            updatedAtMillis = obj.optLong("updatedAtMillis", createdAt)
+                        )
+                    )
+                }
+                if (toInsert.isNotEmpty()) {
+                    dao.insertGoals(toInsert)
                     restoredCount += toInsert.size
                 }
             }

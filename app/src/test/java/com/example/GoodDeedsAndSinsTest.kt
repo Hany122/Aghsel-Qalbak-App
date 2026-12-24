@@ -243,7 +243,8 @@ private class DeedsTestFakeRepository(
         targetCount: BigInteger,
         healingSpotsRaw: String,
         crossedGoal: Boolean,
-        createdAtMillis: Long
+        createdAtMillis: Long,
+        goalId: Long
     ): Result<Boolean> {
         if (failExternalSave) return Result.failure(IllegalStateException("Simulated save failure"))
         if (externalLogs.value.any { it.operationId == operationId }) return Result.success(false)
@@ -957,27 +958,27 @@ class GoodDeedsAndSinsLogicTest {
         assertEquals(BigInteger.ZERO, vm.uiState.value.openSinsCounter)
         assertEquals(BigInteger.valueOf(300L), vm.uiState.value.goodDeedsCount)
 
-        // Switch to Open Decrement: old 30 istighfars are NOT re-applied, open counter stays 0, defined stays 70!
+        // Switch to Open Decrement: unified single source of truth derives open counter = -totalIstighfar (-30), while defined stays 70!
         vm.setSinsCalculationMode(SinsCalculationMode.OPEN_DECREMENT)
         runCurrent()
-        assertEquals(BigInteger.ZERO, vm.uiState.value.openSinsCounter)
-        assertEquals(BigInteger.ZERO, vm.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(-30L), vm.uiState.value.openSinsCounter)
+        assertEquals(BigInteger.valueOf(-30L), vm.uiState.value.displayedSinsValue)
         assertEquals(BigInteger.valueOf(70L), vm.uiState.value.sinsCount)
         assertEquals(BigInteger.valueOf(300L), vm.uiState.value.goodDeedsCount)
 
-        // Do 12 more istighfars (10 manual + 2 external) in Open Decrement -> open becomes -12, defined stays 70.
+        // Do 12 more istighfars (10 manual + 2 external) in Open Decrement -> open becomes -42, defined stays 70.
         repeat(10) { vm.incrementManual() }
         assertTrue(vm.addExternalDhikrCount("2", operationId = "open-ext-2"))
         runCurrent()
-        assertEquals(BigInteger.valueOf(-12L), vm.uiState.value.openSinsCounter)
-        assertEquals(BigInteger.valueOf(-12L), vm.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(-42L), vm.uiState.value.openSinsCounter)
+        assertEquals(BigInteger.valueOf(-42L), vm.uiState.value.displayedSinsValue)
         assertEquals(BigInteger.valueOf(70L), vm.uiState.value.sinsCount)
         assertEquals(BigInteger.valueOf(420L), vm.uiState.value.goodDeedsCount)
 
         // Change target: neither mode nor deeds change.
         vm.selectTarget(5000)
         runCurrent()
-        assertEquals(BigInteger.valueOf(-12L), vm.uiState.value.openSinsCounter)
+        assertEquals(BigInteger.valueOf(-42L), vm.uiState.value.openSinsCounter)
         assertEquals(BigInteger.valueOf(70L), vm.uiState.value.sinsCount)
         assertEquals(BigInteger.valueOf(420L), vm.uiState.value.goodDeedsCount)
 
@@ -985,17 +986,17 @@ class GoodDeedsAndSinsLogicTest {
         val restartedOpen = TasbihViewModel(repo, SilentDeedsFeedback())
         runCurrent()
         assertEquals(SinsCalculationMode.OPEN_DECREMENT, restartedOpen.uiState.value.sinsCalculationMode)
-        assertEquals(BigInteger.valueOf(-12L), restartedOpen.uiState.value.openSinsCounter)
-        assertEquals(BigInteger.valueOf(-12L), restartedOpen.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(-42L), restartedOpen.uiState.value.openSinsCounter)
+        assertEquals(BigInteger.valueOf(-42L), restartedOpen.uiState.value.displayedSinsValue)
         assertEquals(BigInteger.valueOf(70L), restartedOpen.uiState.value.sinsCount)
         assertEquals(BigInteger.valueOf(100L), restartedOpen.uiState.value.definedSinsInitialBalance)
         assertEquals(BigInteger.valueOf(420L), restartedOpen.uiState.value.goodDeedsCount)
 
-        // Switch back to DEFINED_BALANCE: preserved 70 returns, open stays -12!
+        // Switch back to DEFINED_BALANCE: preserved 70 returns, open stays -42!
         restartedOpen.setSinsCalculationMode(SinsCalculationMode.DEFINED_BALANCE)
         runCurrent()
         assertEquals(BigInteger.valueOf(70L), restartedOpen.uiState.value.displayedSinsValue)
-        assertEquals(BigInteger.valueOf(-12L), restartedOpen.uiState.value.openSinsCounter)
+        assertEquals(BigInteger.valueOf(-42L), restartedOpen.uiState.value.openSinsCounter)
 
         // Backup round-trip preserves both modes & negative open counter.
         val exported = restartedOpen.buildBackupJson()
@@ -1007,7 +1008,7 @@ class GoodDeedsAndSinsLogicTest {
         assertEquals(SinsCalculationMode.DEFINED_BALANCE, freshVm.uiState.value.sinsCalculationMode)
         assertEquals(BigInteger.valueOf(100L), freshVm.uiState.value.definedSinsInitialBalance)
         assertEquals(BigInteger.valueOf(70L), freshVm.uiState.value.sinsCount)
-        assertEquals(BigInteger.valueOf(-12L), freshVm.uiState.value.openSinsCounter)
+        assertEquals(BigInteger.valueOf(-42L), freshVm.uiState.value.openSinsCounter)
 
         // openSinsSettings() opens Settings sheet and bumps scroll trigger.
         val prevTrigger = freshVm.uiState.value.settingsScrollToSinsTrigger
@@ -1096,6 +1097,56 @@ class GoodDeedsAndSinsLogicTest {
         assertEquals(BigInteger.valueOf(3026L), restarted.uiState.value.totalIstighfarAllGoals)
         assertEquals(BigInteger.valueOf(30260L), restarted.uiState.value.goodDeedsCount)
         assertEquals(BigInteger.valueOf(-3026L), restarted.uiState.value.openSinsCounter)
+    }
+
+    @Test
+    fun staleSinsNegative76RepairsToNegative3087AndTracks3088And3100WithNonIstighfarIsolation() = runTest {
+        val repo = DeedsTestFakeRepository(
+            StoredTasbihState(
+                selectedDhikr = "أستغفر الله",
+                currentCount = BigInteger.valueOf(3087L),
+                targetCount = BigInteger.valueOf(12000L),
+                totalLifetimeCount = BigInteger.valueOf(3087L),
+                goodDeedsCount = BigInteger.valueOf(30870L),
+                totalIstighfarAllGoals = BigInteger.valueOf(3087L),
+                openSinsCounter = BigInteger.valueOf(-76L),
+                sinsCalculationMode = SinsCalculationMode.OPEN_DECREMENT
+            )
+        )
+        val vm = TasbihViewModel(repo, SilentDeedsFeedback())
+        runCurrent()
+
+        // Stale -76 must be repaired strictly to -3,087 (NEVER -3,163 and good deeds never doubled).
+        assertEquals(BigInteger.valueOf(3087L), vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(30870L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-3087L), vm.uiState.value.openSinsCounter)
+        assertEquals(BigInteger.valueOf(-3087L), vm.uiState.value.displayedSinsValue)
+
+        // +1 -> 3,088 -> 30,880 / -3,088
+        vm.incrementManual()
+        runCurrent()
+        assertEquals(BigInteger.valueOf(3088L), vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(30880L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-3088L), vm.uiState.value.displayedSinsValue)
+
+        // Switch to non-Istighfar goal (سبحان الله) -> Istighfar/deeds/sins stay strictly unchanged.
+        val subhan = vm.uiState.value.dhikrItems.first { it.text == "سبحان الله" }
+        vm.selectDhikrConfig(subhan)
+        repeat(15) { vm.incrementManual() }
+        runCurrent()
+        assertEquals(BigInteger.valueOf(3088L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(30880L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-3088L), vm.uiState.value.displayedSinsValue)
+
+        // Switch back to Istighfar and advance 12 more -> 3,100 -> 31,000 / -3,100.
+        val istighfar = vm.uiState.value.dhikrItems.first { it.text == "أستغفر الله" }
+        vm.selectDhikrConfig(istighfar)
+        repeat(12) { vm.incrementManual() }
+        runCurrent()
+        assertEquals(BigInteger.valueOf(3100L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(31000L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-3100L), vm.uiState.value.openSinsCounter)
+        assertEquals(BigInteger.valueOf(-3100L), vm.uiState.value.displayedSinsValue)
     }
 }
 
@@ -1349,6 +1400,7 @@ class GoodDeedsAndSinsUiTest {
             sins = BigInteger.valueOf(70L),
             sinsCalculationMode = SinsCalculationMode.OPEN_DECREMENT,
             openSinsCounter = BigInteger.valueOf(-100L),
+            totalIstighfar = BigInteger.valueOf(100L),
             currentGoalSinsDecreased = BigInteger.valueOf(100L),
             totalSinsDecreased = BigInteger.valueOf(100L),
             activeSheet = ActiveSheet.SinsDetails

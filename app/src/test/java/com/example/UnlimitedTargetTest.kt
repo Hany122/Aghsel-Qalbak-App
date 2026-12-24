@@ -242,7 +242,8 @@ private class BigTargetFakeRepository(
         targetCount: BigInteger,
         healingSpotsRaw: String,
         crossedGoal: Boolean,
-        createdAtMillis: Long
+        createdAtMillis: Long,
+        goalId: Long
     ): Result<Boolean> {
         if (externalLogsFlow.value.any { it.operationId == operationId }) return Result.success(false)
         val entry = com.example.data.local.ExternalDhikrLogEntity(

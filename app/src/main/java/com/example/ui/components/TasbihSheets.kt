@@ -692,6 +692,7 @@ fun SettingsSheet(
     onToggleSound: () -> Unit,
     onSelectTasbihSoundOption: (TasbihSoundOption) -> Unit = {},
     onPreviewTasbihSoundOption: (TasbihSoundOption) -> Unit = {},
+    onRestoreDefaultSound: () -> Unit = {},
     onToggleHeartbeat: () -> Unit,
     onToggleNightMode: () -> Unit,
     onChangeHeartScale: (Float) -> Unit,
@@ -960,6 +961,14 @@ fun SettingsSheet(
                 onToggle = onToggleVibration
             )
 
+            HorizontalDivider(color = SubtleBorder)
+            Text(
+                text = stringResource(R.string.label_sound_effects_section),
+                style = MaterialTheme.typography.titleLarge,
+                color = SoftMoonGold,
+                modifier = Modifier.testTag("sound_effects_section_title")
+            )
+
             SettingsToggleRow(
                 icon = Icons.Rounded.GraphicEq,
                 title = stringResource(R.string.label_sound),
@@ -1051,6 +1060,31 @@ fun SettingsSheet(
                                 }
                             }
                         }
+                    }
+
+                    Spacer(modifier = Modifier.height(2.dp))
+                    OutlinedButton(
+                        onClick = onRestoreDefaultSound,
+                        border = BorderStroke(1.dp, GlassBorder),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("restore_default_sound_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Refresh,
+                            contentDescription = null,
+                            tint = SoftMoonGold,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = stringResource(R.string.action_restore_default_sound),
+                            color = SoftMoonGold,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }

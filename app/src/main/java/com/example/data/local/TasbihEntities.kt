@@ -74,12 +74,48 @@ data class ExternalDhikrLogEntity(
     val newCountText: String,
     val targetCountText: String,
     val operationType: String = TYPE_EXTERNAL_ADDITION,
-    val createdAtMillis: Long = System.currentTimeMillis()
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val goalId: Long = 0L
 ) {
     companion object {
         const val TYPE_EXTERNAL_ADDITION = "external_addition"
     }
 }
+
+enum class WirdGoalStatus(val id: String) {
+    ACTIVE("active"),
+    COMPLETED("completed"),
+    PAUSED("paused");
+
+    companion object {
+        fun fromId(id: String?): WirdGoalStatus =
+            entries.firstOrNull { it.id == id } ?: ACTIVE
+    }
+}
+
+/**
+ * Independent dhikr goal entity backing the «أورادي» multi-goal management system.
+ * Each goal maintains its own target, current count, healing spots, and per-goal symbolic stats.
+ */
+@Entity(
+    tableName = "awrad_goals",
+    indices = [
+        Index(value = ["updatedAtMillis"])
+    ]
+)
+data class WirdGoalEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    val dhikrText: String,
+    val targetCountText: String,
+    val currentCountText: String = "0",
+    val description: String = "",
+    val status: String = WirdGoalStatus.ACTIVE.id,
+    val healingSpotsRaw: String = "",
+    val currentGoalIstighfarText: String = "0",
+    val currentGoalSinsDecreasedText: String = "0",
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
 
 val WirdSessionEntity.effectiveCountBig: BigInteger
     get() = TasbihNumberUtils.parseNonNegativeBigInteger(countText)
@@ -112,3 +148,31 @@ val ExternalDhikrLogEntity.effectiveNewCountBig: BigInteger
 val ExternalDhikrLogEntity.effectiveTargetCountBig: BigInteger
     get() = TasbihNumberUtils.parsePositiveBigInteger(targetCountText)
         ?: BigInteger.ONE
+
+val WirdGoalEntity.effectiveTargetBig: BigInteger
+    get() = TasbihNumberUtils.parsePositiveBigInteger(targetCountText) ?: BigInteger.ONE
+
+val WirdGoalEntity.effectiveCurrentCountBig: BigInteger
+    get() = TasbihNumberUtils.parseNonNegativeBigInteger(currentCountText) ?: BigInteger.ZERO
+
+val WirdGoalEntity.effectiveRemainingBig: BigInteger
+    get() = effectiveTargetBig.subtract(effectiveCurrentCountBig).max(BigInteger.ZERO)
+
+val WirdGoalEntity.effectiveProgress: Float
+    get() = TasbihNumberUtils.exactProgress(effectiveCurrentCountBig, effectiveTargetBig)
+
+val WirdGoalEntity.effectivePercent: Int
+    get() = TasbihNumberUtils.exactPurityPercent(effectiveCurrentCountBig, effectiveTargetBig)
+
+val WirdGoalEntity.effectiveStatus: WirdGoalStatus
+    get() = when {
+        status == WirdGoalStatus.PAUSED.id -> WirdGoalStatus.PAUSED
+        effectiveCurrentCountBig >= effectiveTargetBig -> WirdGoalStatus.COMPLETED
+        else -> WirdGoalStatus.ACTIVE
+    }
+
+val WirdGoalEntity.effectiveCurrentGoalIstighfarBig: BigInteger
+    get() = TasbihNumberUtils.parseNonNegativeBigInteger(currentGoalIstighfarText) ?: BigInteger.ZERO
+
+val WirdGoalEntity.effectiveCurrentGoalSinsDecreasedBig: BigInteger
+    get() = TasbihNumberUtils.parseNonNegativeBigInteger(currentGoalSinsDecreasedText) ?: BigInteger.ZERO

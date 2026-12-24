@@ -333,7 +333,8 @@ private class InMemoryTasbihRepository(
         targetCount: BigInteger,
         healingSpotsRaw: String,
         crossedGoal: Boolean,
-        createdAtMillis: Long
+        createdAtMillis: Long,
+        goalId: Long
     ): Result<Boolean> {
         if (externalLogs.value.any { it.operationId == operationId }) return Result.success(false)
         val entry = com.example.data.local.ExternalDhikrLogEntity(

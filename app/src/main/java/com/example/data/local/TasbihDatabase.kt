@@ -13,9 +13,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CustomDhikrEntity::class,
         DhikrConfigEntity::class,
         DailyLogEntity::class,
-        ExternalDhikrLogEntity::class
+        ExternalDhikrLogEntity::class,
+        WirdGoalEntity::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class TasbihDatabase : RoomDatabase() {
@@ -104,6 +105,34 @@ abstract class TasbihDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `awrad_goals` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `dhikrText` TEXT NOT NULL,
+                        `targetCountText` TEXT NOT NULL,
+                        `currentCountText` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `healingSpotsRaw` TEXT NOT NULL,
+                        `currentGoalIstighfarText` TEXT NOT NULL,
+                        `currentGoalSinsDecreasedText` TEXT NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL,
+                        `updatedAtMillis` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_awrad_goals_updatedAtMillis` ON `awrad_goals` (`updatedAtMillis`)"
+                )
+                db.execSQL(
+                    "ALTER TABLE `external_dhikr_logs` ADD COLUMN `goalId` INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: TasbihDatabase? = null
 
@@ -114,7 +143,7 @@ abstract class TasbihDatabase : RoomDatabase() {
                     TasbihDatabase::class.java,
                     DATABASE_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

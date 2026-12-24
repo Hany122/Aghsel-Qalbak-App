@@ -4,6 +4,7 @@ import com.example.data.local.CustomDhikrEntity
 import com.example.data.local.DailyLogEntity
 import com.example.data.local.DhikrConfigEntity
 import com.example.data.local.ExternalDhikrLogEntity
+import com.example.data.local.WirdGoalEntity
 import com.example.data.local.WirdSessionEntity
 import com.example.data.local.effectiveAddedCountBig
 import java.math.BigInteger
@@ -444,6 +445,9 @@ sealed interface ActiveSheet {
     data object GoodDeedsDetails : ActiveSheet
     data object SinsDetails : ActiveSheet
     data object MeaningsLibrary : ActiveSheet
+    data object AwradManager : ActiveSheet
+    data object CreateGoal : ActiveSheet
+    data class GoalDetails(val goalId: Long) : ActiveSheet
     data class EditDhikr(val item: DhikrConfigEntity) : ActiveSheet
     data class DeleteDhikrConfirm(val item: DhikrConfigEntity) : ActiveSheet
 }
@@ -525,6 +529,12 @@ object GoodDeedsConfig {
     val SYMBOLIC_SINS_PRESETS: List<Int> = listOf(0, 33, 100, 500, 1000)
 }
 
+object SoundDefaults {
+    const val DEFAULT_SOUND_ENABLED: Boolean = true
+    val DEFAULT_SOUND_OPTION: TasbihSoundOption = TasbihSoundOption.WATER_DROP_DEFAULT
+    const val DEFAULT_AUDIO_VOLUME: Float = 0.65f
+}
+
 enum class SinsCalculationMode(val id: String) {
     DEFINED_BALANCE("defined_balance"),
     OPEN_DECREMENT("open_decrement");
@@ -599,6 +609,7 @@ object DhikrDeedsCalculator {
         val addedGoodDeeds = amount.multiply(BigInteger.valueOf(GoodDeedsConfig.GOOD_DEEDS_PER_ISTIGHFAR))
         val sinUnitsRequested = amount.multiply(BigInteger.valueOf(GoodDeedsConfig.SINS_DECREASE_PER_ISTIGHFAR))
 
+        val updatedTotalIstighfar = state.totalIstighfarAllGoals.add(amount)
         val decreasedSins: BigInteger
         val updatedSins: BigInteger
         val updatedOpenSins: BigInteger
@@ -611,7 +622,8 @@ object DhikrDeedsCalculator {
             SinsCalculationMode.OPEN_DECREMENT -> {
                 decreasedSins = sinUnitsRequested
                 updatedSins = safeSins
-                updatedOpenSins = safeOpenSins.subtract(sinUnitsRequested)
+                // Unified single source of truth: sinsIndicator = -eligibleIstighfarCount.
+                updatedOpenSins = updatedTotalIstighfar.negate()
             }
         }
 
@@ -634,7 +646,7 @@ object DhikrDeedsCalculator {
             updatedSins = updatedSins,
             updatedOpenSinsCounter = updatedOpenSins,
             updatedCurrentGoalIstighfar = state.currentGoalIstighfarCount.add(amount),
-            updatedTotalIstighfar = state.totalIstighfarAllGoals.add(amount),
+            updatedTotalIstighfar = updatedTotalIstighfar,
             updatedDirectIstighfar = updatedDirect,
             updatedExternalIstighfar = updatedExternal,
             updatedCurrentGoalSinsDecreased = state.currentGoalSinsDecreased.add(decreasedSins),
@@ -680,8 +692,8 @@ data class TasbihUiState(
     val playbackSpeedMultiplier: Float = PlaybackSpeedConfig.DEFAULT_MULTIPLIER,
     val continueAfterTarget: Boolean = false,
     val isVibrationEnabled: Boolean = true,
-    val isSoundEnabled: Boolean = false,
-    val tasbihSoundOption: TasbihSoundOption = TasbihSoundOption.WATER_DROP_DEFAULT,
+    val isSoundEnabled: Boolean = SoundDefaults.DEFAULT_SOUND_ENABLED,
+    val tasbihSoundOption: TasbihSoundOption = SoundDefaults.DEFAULT_SOUND_OPTION,
     val isHeartbeatEnabled: Boolean = true,
     val isNightModeEnabled: Boolean = true,
     val heartScale: Float = HeartAppearanceDefaults.DEFAULT_SCALE,
@@ -689,7 +701,7 @@ data class TasbihUiState(
     val isDhikrVoiceEnabled: Boolean = false,
     val isIstighfarChantEnabled: Boolean = false,
     val isVoicePromptEnabled: Boolean = false,
-    val audioVolume: Float = 0.75f,
+    val audioVolume: Float = SoundDefaults.DEFAULT_AUDIO_VOLUME,
     val customAudioUri: String? = null,
     val customAudioName: String? = null,
     val ttsAvailable: Boolean = true,
@@ -731,14 +743,20 @@ data class TasbihUiState(
     val showCompletionDialog: Boolean = false,
     val pulseTick: Long = 0L,
     val activeSheet: ActiveSheet? = null,
+    val goals: List<WirdGoalEntity> = emptyList(),
+    val activeGoalId: Long? = null,
     val statusMessage: String? = null,
     val isLoaded: Boolean = false
 ) {
     val displayedSinsValue: BigInteger
         get() = when (sinsCalculationMode) {
             SinsCalculationMode.DEFINED_BALANCE -> sinsCount.max(BigInteger.ZERO)
-            SinsCalculationMode.OPEN_DECREMENT -> openSinsCounter
+            // Unified single source of truth: sins indicator strictly mirrors -eligibleIstighfarCount.
+            SinsCalculationMode.OPEN_DECREMENT -> totalIstighfarAllGoals.max(BigInteger.ZERO).negate()
         }
+
+    val activeGoal: WirdGoalEntity?
+        get() = goals.firstOrNull { it.id == activeGoalId }
 
     val currentGoalGoodDeeds: BigInteger
         get() = currentGoalIstighfarCount.multiply(BigInteger.valueOf(GoodDeedsConfig.GOOD_DEEDS_PER_ISTIGHFAR))
