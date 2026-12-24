@@ -74,6 +74,11 @@ interface TasbihRepository {
     )
     suspend fun archiveGoalAndResetCurrentCount(goalHistoryRaw: String)
     suspend fun resetCurrentCountOnly()
+    suspend fun saveMeaningsProgress(
+        lastShownMeaningId: String?,
+        lastShownMeaningNumber: Int,
+        shownMeaningIdsRaw: String
+    )
     suspend fun recordCompletedWird(dhikrText: String, count: BigInteger, targetCount: BigInteger)
     suspend fun incrementDhikrUsage(dhikrText: String, delta: Long)
     suspend fun addCustomDhikr(text: String, defaultTarget: BigInteger = BigInteger.valueOf(100L)): Long
@@ -256,6 +261,18 @@ class DefaultTasbihRepository(
 
     override suspend fun resetCurrentCountOnly() {
         preferences.resetCurrentCountOnly()
+    }
+
+    override suspend fun saveMeaningsProgress(
+        lastShownMeaningId: String?,
+        lastShownMeaningNumber: Int,
+        shownMeaningIdsRaw: String
+    ) {
+        preferences.saveMeaningsProgress(
+            lastShownMeaningId = lastShownMeaningId,
+            lastShownMeaningNumber = lastShownMeaningNumber,
+            shownMeaningIdsRaw = shownMeaningIdsRaw
+        )
     }
 
     override suspend fun recordCompletedWird(dhikrText: String, count: BigInteger, targetCount: BigInteger) {
@@ -444,6 +461,9 @@ class DefaultTasbihRepository(
                 put("currentGoalSinsDecreasedText", state.currentGoalSinsDecreased.max(BigInteger.ZERO).toString())
                 put("totalSinsDecreasedAllGoalsText", state.totalSinsDecreasedAllGoals.max(BigInteger.ZERO).toString())
                 put("goalHistoryRaw", state.goalHistoryRaw)
+                put("lastShownMeaningId", state.lastShownMeaningId ?: JSONObject.NULL)
+                put("lastShownMeaningNumber", state.lastShownMeaningNumber.coerceAtLeast(0))
+                put("shownMeaningIdsRaw", state.shownMeaningIdsRaw)
             })
 
             put("dhikrConfigs", JSONArray().apply {
@@ -602,7 +622,10 @@ class DefaultTasbihRepository(
                     totalSinsDecreasedAllGoals = TasbihNumberUtils.parseNonNegativeBigInteger(
                         s.optString("totalSinsDecreasedAllGoalsText", "")
                     ) ?: BigInteger.ZERO,
-                    goalHistoryRaw = s.optString("goalHistoryRaw", "")
+                    goalHistoryRaw = s.optString("goalHistoryRaw", ""),
+                    lastShownMeaningId = if (s.isNull("lastShownMeaningId")) null else s.optString("lastShownMeaningId", "").takeIf { it.isNotBlank() },
+                    lastShownMeaningNumber = s.optInt("lastShownMeaningNumber", 0).coerceAtLeast(0),
+                    shownMeaningIdsRaw = s.optString("shownMeaningIdsRaw", "")
                 )
                 preferences.restoreSnapshot(snapshot)
                 restoredCount++

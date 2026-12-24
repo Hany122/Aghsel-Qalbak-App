@@ -20,6 +20,8 @@ import com.example.domain.HeartAppearanceDefaults
 import com.example.domain.HeartImpactSpot
 import com.example.domain.HeartPosition
 import com.example.domain.HeartSpotDistributor
+import com.example.domain.IstighfarMeaning
+import com.example.domain.IstighfarMeaningsLibrary
 import com.example.domain.PlaybackSpeed
 import com.example.domain.PlaybackSpeedConfig
 import com.example.domain.SinsCalculationMode
@@ -137,6 +139,9 @@ class TasbihViewModel(
                     currentGoalSinsDecreased = saved.currentGoalSinsDecreased.max(BigInteger.ZERO),
                     totalSinsDecreasedAllGoals = saved.totalSinsDecreasedAllGoals.max(BigInteger.ZERO),
                     goalHistory = GoalDeedsSummary.parseList(saved.goalHistoryRaw),
+                    lastShownMeaningId = saved.lastShownMeaningId,
+                    lastShownMeaningNumber = saved.lastShownMeaningNumber.coerceAtLeast(0),
+                    shownMeaningIds = IstighfarMeaningsLibrary.parseShownIds(saved.shownMeaningIdsRaw),
                     statistics = stats,
                     isLoaded = true
                 )
@@ -275,6 +280,31 @@ class TasbihViewModel(
         )
     }
 
+    private fun selectNextMeaningToShowIfEligible(
+        state: TasbihUiState,
+        deedsResult: DeedsUpdateResult
+    ): IstighfarMeaning? {
+        if (!deedsResult.isIstighfar) return null
+        if (state.activeMeaningPopup != null) return null
+        return IstighfarMeaningsLibrary.nextUnshownEligibleMeaning(
+            totalIstighfarAllGoals = deedsResult.updatedTotalIstighfar,
+            shownMeaningIds = state.shownMeaningIds
+        )
+    }
+
+    private suspend fun persistMeaningsProgressIfChanged(
+        meaning: IstighfarMeaning?,
+        updatedShownIds: Set<String>,
+        updatedLastNumber: Int
+    ) {
+        if (meaning == null) return
+        repository.saveMeaningsProgress(
+            lastShownMeaningId = meaning.id,
+            lastShownMeaningNumber = updatedLastNumber,
+            shownMeaningIdsRaw = IstighfarMeaningsLibrary.serializeShownIds(updatedShownIds)
+        )
+    }
+
     private fun incrementInternal(
         fromAutoPlay: Boolean,
         operationId: String = UUID.randomUUID().toString()
@@ -287,6 +317,9 @@ class TasbihViewModel(
         var options: AudioPlaybackOptions? = null
         var updatedSpots: List<HeartImpactSpot> = emptyList()
         var deedsUpdate: DeedsUpdateResult? = null
+        var triggeredMeaning: IstighfarMeaning? = null
+        var updatedShownMeaningIds: Set<String> = emptySet()
+        var updatedLastMeaningNumber = 0
 
         // Pause further increments on the completed wird while the full celebration plays.
         if (_uiState.value.completionPhase == CompletionPhase.CELEBRATION) {
@@ -345,6 +378,19 @@ class TasbihViewModel(
                 else -> state.completionPhase
             }
 
+            val nextMeaning = selectNextMeaningToShowIfEligible(state, result)
+            triggeredMeaning = nextMeaning
+            updatedShownMeaningIds = if (nextMeaning != null) {
+                state.shownMeaningIds + nextMeaning.id
+            } else {
+                state.shownMeaningIds
+            }
+            updatedLastMeaningNumber = if (nextMeaning != null) {
+                maxOf(state.lastShownMeaningNumber, nextMeaning.number)
+            } else {
+                state.lastShownMeaningNumber
+            }
+
             state.copy(
                 currentCount = newCount,
                 totalLifetimeCount = newLifetime,
@@ -359,6 +405,10 @@ class TasbihViewModel(
                 totalSinsDecreasedAllGoals = result.updatedTotalSinsDecreased,
                 goodDeedsTick = if (result.shouldTickGoodDeeds) state.goodDeedsTick + 1L else state.goodDeedsTick,
                 sinsTick = if (result.shouldTickSins) state.sinsTick + 1L else state.sinsTick,
+                lastShownMeaningId = nextMeaning?.id ?: state.lastShownMeaningId,
+                lastShownMeaningNumber = updatedLastMeaningNumber,
+                shownMeaningIds = updatedShownMeaningIds,
+                activeMeaningPopup = nextMeaning ?: state.activeMeaningPopup,
                 healingSpots = updatedSpots,
                 pulseTick = state.pulseTick + 1L,
                 completionPhase = nextPhase,
@@ -373,11 +423,15 @@ class TasbihViewModel(
 
         val serializedSpots = HeartImpactSpot.serializeList(updatedSpots)
         val capturedDeeds = deedsUpdate
+        val capturedMeaning = triggeredMeaning
+        val capturedShownIds = updatedShownMeaningIds
+        val capturedLastNumber = updatedLastMeaningNumber
         viewModelScope.launch {
             repository.saveCount(newCount, newLifetime)
             if (capturedDeeds != null) {
                 persistDeedsUpdate(capturedDeeds)
             }
+            persistMeaningsProgressIfChanged(capturedMeaning, capturedShownIds, capturedLastNumber)
             repository.saveHealingSpotsRaw(serializedSpots)
             repository.incrementDhikrUsage(dhikr, 1L)
             if (reachedNow) {
@@ -514,6 +568,9 @@ class TasbihViewModel(
                     }
 
                     var externalDeedsUpdate: DeedsUpdateResult? = null
+                    var externalTriggeredMeaning: IstighfarMeaning? = null
+                    var externalShownIds: Set<String> = emptySet()
+                    var externalLastMeaningNumber = 0
                     _uiState.update { state ->
                         val deedsResult = DhikrDeedsCalculator.apply(
                             state = state,
@@ -522,6 +579,18 @@ class TasbihViewModel(
                             source = DhikrSource.EXTERNAL
                         )
                         externalDeedsUpdate = deedsResult
+                        val nextMeaning = selectNextMeaningToShowIfEligible(state, deedsResult)
+                        externalTriggeredMeaning = nextMeaning
+                        externalShownIds = if (nextMeaning != null) {
+                            state.shownMeaningIds + nextMeaning.id
+                        } else {
+                            state.shownMeaningIds
+                        }
+                        externalLastMeaningNumber = if (nextMeaning != null) {
+                            maxOf(state.lastShownMeaningNumber, nextMeaning.number)
+                        } else {
+                            state.lastShownMeaningNumber
+                        }
                         val nextPhase = if (crossedGoal) {
                             CompletionPhase.CELEBRATION
                         } else {
@@ -541,6 +610,10 @@ class TasbihViewModel(
                             totalSinsDecreasedAllGoals = deedsResult.updatedTotalSinsDecreased,
                             goodDeedsTick = if (deedsResult.shouldTickGoodDeeds) state.goodDeedsTick + 1L else state.goodDeedsTick,
                             sinsTick = if (deedsResult.shouldTickSins) state.sinsTick + 1L else state.sinsTick,
+                            lastShownMeaningId = nextMeaning?.id ?: state.lastShownMeaningId,
+                            lastShownMeaningNumber = externalLastMeaningNumber,
+                            shownMeaningIds = externalShownIds,
+                            activeMeaningPopup = nextMeaning ?: state.activeMeaningPopup,
                             healingSpots = updatedSpots,
                             externalAdditionEvent = ExternalAdditionEvent(
                                 id = eventId,
@@ -563,6 +636,11 @@ class TasbihViewModel(
                     }
 
                     externalDeedsUpdate?.let { persistDeedsUpdate(it) }
+                    persistMeaningsProgressIfChanged(
+                        externalTriggeredMeaning,
+                        externalShownIds,
+                        externalLastMeaningNumber
+                    )
 
                     if (crossedGoal) {
                         feedbackPlayer.onGoalReached(dhikr, audioOptions)
@@ -1054,6 +1132,20 @@ class TasbihViewModel(
             state.copy(
                 activeSheet = ActiveSheet.Settings,
                 settingsScrollToSinsTrigger = trigger,
+                statusMessage = null,
+                externalAddError = null
+            )
+        }
+    }
+
+    fun dismissMeaningPopup() {
+        _uiState.update { it.copy(activeMeaningPopup = null) }
+    }
+
+    fun openMeaningsLibrary() {
+        _uiState.update {
+            it.copy(
+                activeSheet = ActiveSheet.MeaningsLibrary,
                 statusMessage = null,
                 externalAddError = null
             )

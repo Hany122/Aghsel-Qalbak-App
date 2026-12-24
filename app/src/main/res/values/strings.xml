@@ -189,4 +189,20 @@
     <string name="label_sins_input_hint">أدخل رصيدًا رمزيًا (0 أو أكثر)</string>
     <string name="action_apply_sins_balance">حفظ الرصيد</string>
     <string name="error_invalid_sins_balance">الرجاء إدخال رقم صحيح غير سالب (0 أو أكثر)</string>
+    <string name="meanings_popup_title">من معاني الاستغفار</string>
+    <string name="meanings_library_title">معاني الاستغفار</string>
+    <string name="cd_open_meanings_library">فتح مكتبة معاني الاستغفار</string>
+    <string name="action_understood_continue_istighfar">فهمت، أكمل الاستغفار</string>
+    <string name="meanings_badge_format">معنى %1$s • الدفعة %2$s</string>
+    <string name="meanings_progress_summary">تم عرض %1$d من %2$d معنى</string>
+    <string name="meanings_next_at_format">المعنى القادم عند %1$s استغفار</string>
+    <string name="meanings_awaiting_next_batch">تم عرض جميع المعاني الحالية — بانتظار الدفعة التالية</string>
+    <string name="meanings_status_shown">تم العرض</string>
+    <string name="meanings_status_available">متاح للقراءة</string>
+    <string name="meanings_reference_label">المرجع: %1$s</string>
+    <string name="meanings_nav_previous">السابق</string>
+    <string name="meanings_nav_next">التالي</string>
+    <string name="meanings_nav_back_to_list">عودة للقائمة</string>
+    <string name="meanings_empty_library">لا توجد معانٍ مضافة بعد. أضف الدفعة الأولى لتبدأ المكتبة.</string>
+    <string name="meanings_settings_subtitle">استعراض المعاني التعليمية التربوية والمراجع</string>
 </resources>

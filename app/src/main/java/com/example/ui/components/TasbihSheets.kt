@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.VolumeUp
@@ -698,6 +699,7 @@ fun SettingsSheet(
     onSelectHeartPosition: (HeartPosition) -> Unit,
     onSetSinsCalculationMode: (SinsCalculationMode) -> Unit = {},
     onSetSymbolicSinsBalance: (String) -> Boolean = { false },
+    onOpenMeaningsLibrary: () -> Unit = {},
     onToggleContinueAfterTarget: () -> Unit,
     onToggleDhikrVoice: () -> Unit,
     onToggleIstighfarChant: () -> Unit,
@@ -1626,6 +1628,47 @@ fun SettingsSheet(
             }
 
             Spacer(modifier = Modifier.height(6.dp))
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = ObsidianCard,
+                border = BorderStroke(1.dp, ChampagneGold.copy(alpha = 0.40f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable(onClick = onOpenMeaningsLibrary)
+                    .testTag("settings_meanings_library_button")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MenuBook,
+                        contentDescription = null,
+                        tint = ChampagneGold,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.meanings_library_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = PearlWhite
+                        )
+                        Text(
+                            text = stringResource(R.string.meanings_settings_subtitle),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MutedSilver
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
 
             OutlinedButton(
                 onClick = onRequestReset,

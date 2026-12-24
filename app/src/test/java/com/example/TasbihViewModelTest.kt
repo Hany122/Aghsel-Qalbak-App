@@ -243,6 +243,18 @@ private class InMemoryTasbihRepository(
         )
     }
 
+    override suspend fun saveMeaningsProgress(
+        lastShownMeaningId: String?,
+        lastShownMeaningNumber: Int,
+        shownMeaningIdsRaw: String
+    ) {
+        stored.value = stored.value.copy(
+            lastShownMeaningId = lastShownMeaningId,
+            lastShownMeaningNumber = lastShownMeaningNumber.coerceAtLeast(0),
+            shownMeaningIdsRaw = shownMeaningIdsRaw
+        )
+    }
+
     override suspend fun recordCompletedWird(dhikrText: String, count: BigInteger, targetCount: BigInteger) {
         sessions.value = listOf(
             WirdSessionEntity(

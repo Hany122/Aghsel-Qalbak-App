@@ -209,6 +209,18 @@ private class DeedsTestFakeRepository(
         )
     }
 
+    override suspend fun saveMeaningsProgress(
+        lastShownMeaningId: String?,
+        lastShownMeaningNumber: Int,
+        shownMeaningIdsRaw: String
+    ) {
+        stored.value = stored.value.copy(
+            lastShownMeaningId = lastShownMeaningId,
+            lastShownMeaningNumber = lastShownMeaningNumber.coerceAtLeast(0),
+            shownMeaningIdsRaw = shownMeaningIdsRaw
+        )
+    }
+
     override suspend fun recordCompletedWird(dhikrText: String, count: BigInteger, targetCount: BigInteger) {}
     override suspend fun incrementDhikrUsage(dhikrText: String, delta: Long) {}
     override suspend fun addCustomDhikr(text: String, defaultTarget: BigInteger): Long = nextId++
@@ -274,6 +286,9 @@ private class DeedsTestFakeRepository(
                 put("currentGoalSinsDecreasedText", s.currentGoalSinsDecreased.max(BigInteger.ZERO).toString())
                 put("totalSinsDecreasedAllGoalsText", s.totalSinsDecreasedAllGoals.max(BigInteger.ZERO).toString())
                 put("goalHistoryRaw", s.goalHistoryRaw)
+                put("lastShownMeaningId", s.lastShownMeaningId ?: JSONObject.NULL)
+                put("lastShownMeaningNumber", s.lastShownMeaningNumber.coerceAtLeast(0))
+                put("shownMeaningIdsRaw", s.shownMeaningIdsRaw)
             })
         }.toString()
     }
@@ -316,7 +331,10 @@ private class DeedsTestFakeRepository(
                     ?: BigInteger.ZERO,
                 totalSinsDecreasedAllGoals = TasbihNumberUtils.parseNonNegativeBigInteger(s.optString("totalSinsDecreasedAllGoalsText", ""))
                     ?: BigInteger.ZERO,
-                goalHistoryRaw = s.optString("goalHistoryRaw", "")
+                goalHistoryRaw = s.optString("goalHistoryRaw", ""),
+                lastShownMeaningId = if (s.isNull("lastShownMeaningId")) null else s.optString("lastShownMeaningId", "").takeIf { it.isNotBlank() },
+                lastShownMeaningNumber = s.optInt("lastShownMeaningNumber", 0).coerceAtLeast(0),
+                shownMeaningIdsRaw = s.optString("shownMeaningIdsRaw", "")
             )
             Result.success(1)
         } catch (e: Exception) {

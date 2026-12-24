@@ -64,7 +64,10 @@ data class StoredTasbihState(
     val externalIstighfarAllGoals: BigInteger = BigInteger.ZERO,
     val currentGoalSinsDecreased: BigInteger = BigInteger.ZERO,
     val totalSinsDecreasedAllGoals: BigInteger = BigInteger.ZERO,
-    val goalHistoryRaw: String = ""
+    val goalHistoryRaw: String = "",
+    val lastShownMeaningId: String? = null,
+    val lastShownMeaningNumber: Int = 0,
+    val shownMeaningIdsRaw: String = ""
 )
 
 interface TasbihPreferences {
@@ -110,6 +113,11 @@ interface TasbihPreferences {
     )
     suspend fun archiveGoalAndResetCurrentCount(goalHistoryRaw: String)
     suspend fun resetCurrentCountOnly()
+    suspend fun saveMeaningsProgress(
+        lastShownMeaningId: String?,
+        lastShownMeaningNumber: Int,
+        shownMeaningIdsRaw: String
+    )
     suspend fun restoreSnapshot(snapshot: StoredTasbihState)
 }
 
@@ -155,6 +163,9 @@ class DataStoreTasbihPreferences(
         val CURRENT_GOAL_SINS_DECREASED_BIG = stringPreferencesKey("current_goal_sins_decreased_big")
         val TOTAL_SINS_DECREASED_ALL_GOALS_BIG = stringPreferencesKey("total_sins_decreased_all_goals_big")
         val GOAL_HISTORY_JSON = stringPreferencesKey("goal_history_json")
+        val LAST_SHOWN_MEANING_ID = stringPreferencesKey("last_shown_meaning_id")
+        val LAST_SHOWN_MEANING_NUMBER = intPreferencesKey("last_shown_meaning_number")
+        val SHOWN_MEANING_IDS_JSON = stringPreferencesKey("shown_meaning_ids_json")
     }
 
     override val stateFlow: Flow<StoredTasbihState> = context.tasbihDataStore.data
@@ -241,7 +252,10 @@ class DataStoreTasbihPreferences(
                     ?: BigInteger.ZERO,
                 totalSinsDecreasedAllGoals = TasbihNumberUtils.parseNonNegativeBigInteger(prefs[Keys.TOTAL_SINS_DECREASED_ALL_GOALS_BIG])
                     ?: BigInteger.ZERO,
-                goalHistoryRaw = prefs[Keys.GOAL_HISTORY_JSON] ?: ""
+                goalHistoryRaw = prefs[Keys.GOAL_HISTORY_JSON] ?: "",
+                lastShownMeaningId = prefs[Keys.LAST_SHOWN_MEANING_ID],
+                lastShownMeaningNumber = (prefs[Keys.LAST_SHOWN_MEANING_NUMBER] ?: 0).coerceAtLeast(0),
+                shownMeaningIdsRaw = prefs[Keys.SHOWN_MEANING_IDS_JSON] ?: ""
             )
         }
 
@@ -471,6 +485,22 @@ class DataStoreTasbihPreferences(
         }
     }
 
+    override suspend fun saveMeaningsProgress(
+        lastShownMeaningId: String?,
+        lastShownMeaningNumber: Int,
+        shownMeaningIdsRaw: String
+    ) {
+        context.tasbihDataStore.edit { prefs ->
+            if (lastShownMeaningId.isNullOrBlank()) {
+                prefs.remove(Keys.LAST_SHOWN_MEANING_ID)
+            } else {
+                prefs[Keys.LAST_SHOWN_MEANING_ID] = lastShownMeaningId
+            }
+            prefs[Keys.LAST_SHOWN_MEANING_NUMBER] = lastShownMeaningNumber.coerceAtLeast(0)
+            prefs[Keys.SHOWN_MEANING_IDS_JSON] = shownMeaningIdsRaw
+        }
+    }
+
     override suspend fun restoreSnapshot(snapshot: StoredTasbihState) {
         val safeCurrent = if (snapshot.currentCount >= BigInteger.ZERO) snapshot.currentCount else BigInteger.ZERO
         val safeTarget = if (snapshot.targetCount > BigInteger.ZERO) snapshot.targetCount else BigInteger.ONE
@@ -514,6 +544,13 @@ class DataStoreTasbihPreferences(
             prefs[Keys.CURRENT_GOAL_SINS_DECREASED_BIG] = snapshot.currentGoalSinsDecreased.max(BigInteger.ZERO).toString()
             prefs[Keys.TOTAL_SINS_DECREASED_ALL_GOALS_BIG] = snapshot.totalSinsDecreasedAllGoals.max(BigInteger.ZERO).toString()
             prefs[Keys.GOAL_HISTORY_JSON] = snapshot.goalHistoryRaw
+            if (snapshot.lastShownMeaningId.isNullOrBlank()) {
+                prefs.remove(Keys.LAST_SHOWN_MEANING_ID)
+            } else {
+                prefs[Keys.LAST_SHOWN_MEANING_ID] = snapshot.lastShownMeaningId
+            }
+            prefs[Keys.LAST_SHOWN_MEANING_NUMBER] = snapshot.lastShownMeaningNumber.coerceAtLeast(0)
+            prefs[Keys.SHOWN_MEANING_IDS_JSON] = snapshot.shownMeaningIdsRaw
         }
     }
 }

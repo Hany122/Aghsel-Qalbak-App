@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Add
@@ -99,6 +100,8 @@ import com.example.ui.components.ExternalDhikrHistorySheet
 import com.example.ui.components.DeedsAndSinsHeaderRow
 import com.example.ui.components.GoodDeedsDetailsDialog
 import com.example.ui.components.HeartStageIndicatorDots
+import com.example.ui.components.IstighfarMeaningPopupOverlay
+import com.example.ui.components.IstighfarMeaningsLibrarySheet
 import com.example.ui.components.ResetConfirmDialog
 import com.example.ui.components.SettingsSheet
 import com.example.ui.components.SinsDetailsDialog
@@ -185,6 +188,7 @@ fun MainTasbihScreen(
     onCelebrationFinished: () -> Unit = {},
     onAddExternalDhikr: (rawInput: String, operationId: String) -> Unit = { _, _ -> },
     onClearExternalAddError: () -> Unit = {},
+    onDismissMeaningPopup: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val heartTapSource = remember { MutableInteractionSource() }
@@ -324,6 +328,10 @@ fun MainTasbihScreen(
                         onOpenHistory = {
                             dismissTooltip()
                             onOpenSheet(ActiveSheet.History)
+                        },
+                        onOpenMeanings = {
+                            dismissTooltip()
+                            onOpenSheet(ActiveSheet.MeaningsLibrary)
                         },
                         onRequestReset = {
                             dismissTooltip()
@@ -545,6 +553,10 @@ fun MainTasbihScreen(
                             dismissTooltip()
                             onOpenSheet(ActiveSheet.History)
                         },
+                        onOpenMeanings = {
+                            dismissTooltip()
+                            onOpenSheet(ActiveSheet.MeaningsLibrary)
+                        },
                         onRequestReset = {
                             dismissTooltip()
                             onRequestReset()
@@ -679,6 +691,15 @@ fun MainTasbihScreen(
                 }
             }
         }
+
+        // Non-blocking educational Istighfar meaning overlay (never pauses auto-play or affects counters).
+        IstighfarMeaningPopupOverlay(
+            meaning = uiState.activeMeaningPopup,
+            onDismiss = onDismissMeaningPopup,
+            modifier = Modifier
+                .align(Alignment.Center)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+        )
     }
 
     when (val sheet = uiState.activeSheet) {
@@ -755,6 +776,7 @@ fun MainTasbihScreen(
                 onSelectHeartPosition = onSelectHeartPosition,
                 onSetSinsCalculationMode = onSetSinsCalculationMode,
                 onSetSymbolicSinsBalance = onSetSymbolicSinsBalance,
+                onOpenMeaningsLibrary = { onOpenSheet(ActiveSheet.MeaningsLibrary) },
                 onToggleContinueAfterTarget = onToggleContinueAfterTarget,
                 onToggleDhikrVoice = onToggleDhikrVoice,
                 onToggleIstighfarChant = onToggleIstighfarChant,
@@ -842,6 +864,14 @@ fun MainTasbihScreen(
             )
         }
 
+        ActiveSheet.MeaningsLibrary -> {
+            IstighfarMeaningsLibrarySheet(
+                shownMeaningIds = uiState.shownMeaningIds,
+                totalIstighfarAllGoals = uiState.totalIstighfarAllGoals,
+                onDismiss = onCloseSheet
+            )
+        }
+
         null -> Unit
     }
 
@@ -863,6 +893,7 @@ fun MainTasbihScreen(
 private fun TopUtilityBar(
     glassCardAlpha: Float,
     onOpenHistory: () -> Unit,
+    onOpenMeanings: () -> Unit,
     onRequestReset: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -871,21 +902,41 @@ private fun TopUtilityBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Surface(
-            shape = CircleShape,
-            color = GlassOverlay.copy(alpha = glassCardAlpha),
-            border = BorderStroke(1.dp, SubtleBorder)
-        ) {
-            IconButton(
-                onClick = onOpenHistory,
-                modifier = Modifier.testTag("open_history_button")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Surface(
+                shape = CircleShape,
+                color = GlassOverlay.copy(alpha = glassCardAlpha),
+                border = BorderStroke(1.dp, SubtleBorder)
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.BarChart,
-                    contentDescription = stringResource(R.string.cd_history),
-                    tint = SoftMoonGold,
-                    modifier = Modifier.size(22.dp)
-                )
+                IconButton(
+                    onClick = onOpenHistory,
+                    modifier = Modifier.testTag("open_history_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.BarChart,
+                        contentDescription = stringResource(R.string.cd_history),
+                        tint = SoftMoonGold,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = GlassOverlay.copy(alpha = glassCardAlpha),
+                border = BorderStroke(1.dp, SubtleBorder)
+            ) {
+                IconButton(
+                    onClick = onOpenMeanings,
+                    modifier = Modifier.testTag("open_meanings_library_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.MenuBook,
+                        contentDescription = stringResource(R.string.cd_open_meanings_library),
+                        tint = SoftMoonGold,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
             }
         }
 

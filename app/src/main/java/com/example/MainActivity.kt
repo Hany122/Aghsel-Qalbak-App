@@ -208,7 +208,8 @@ class MainActivity : ComponentActivity() {
                             onAddExternalDhikr = { rawInput, operationId ->
                                 viewModel.addExternalDhikrCount(rawInput = rawInput, operationId = operationId)
                             },
-                            onClearExternalAddError = viewModel::clearExternalAddError
+                            onClearExternalAddError = viewModel::clearExternalAddError,
+                            onDismissMeaningPopup = viewModel::dismissMeaningPopup
                         )
                     }
 

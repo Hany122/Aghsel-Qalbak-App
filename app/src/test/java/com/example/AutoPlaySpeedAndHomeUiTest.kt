@@ -205,6 +205,18 @@ private class SpeedTestFakeRepository(
         )
     }
 
+    override suspend fun saveMeaningsProgress(
+        lastShownMeaningId: String?,
+        lastShownMeaningNumber: Int,
+        shownMeaningIdsRaw: String
+    ) {
+        stored.value = stored.value.copy(
+            lastShownMeaningId = lastShownMeaningId,
+            lastShownMeaningNumber = lastShownMeaningNumber.coerceAtLeast(0),
+            shownMeaningIdsRaw = shownMeaningIdsRaw
+        )
+    }
+
     override suspend fun recordCompletedWird(dhikrText: String, count: BigInteger, targetCount: BigInteger) {}
     override suspend fun incrementDhikrUsage(dhikrText: String, delta: Long) {}
     override suspend fun addCustomDhikr(text: String, defaultTarget: BigInteger): Long = 1L

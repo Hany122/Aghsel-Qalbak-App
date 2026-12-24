@@ -185,6 +185,18 @@ private class BigTargetFakeRepository(
             currentGoalSinsDecreased = BigInteger.ZERO
         )
     }
+
+    override suspend fun saveMeaningsProgress(
+        lastShownMeaningId: String?,
+        lastShownMeaningNumber: Int,
+        shownMeaningIdsRaw: String
+    ) {
+        storedFlow.value = storedFlow.value.copy(
+            lastShownMeaningId = lastShownMeaningId,
+            lastShownMeaningNumber = lastShownMeaningNumber.coerceAtLeast(0),
+            shownMeaningIdsRaw = shownMeaningIdsRaw
+        )
+    }
     override suspend fun recordCompletedWird(dhikrText: String, count: BigInteger, targetCount: BigInteger) {
         sessionsFlow.value = listOf(
             WirdSessionEntity(

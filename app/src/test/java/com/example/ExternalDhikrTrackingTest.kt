@@ -170,6 +170,18 @@ private class FakeExternalPrefs(
             currentGoalSinsDecreased = BigInteger.ZERO
         )
     }
+    override suspend fun saveMeaningsProgress(
+        lastShownMeaningId: String?,
+        lastShownMeaningNumber: Int,
+        shownMeaningIdsRaw: String
+    ) {
+        if (failWrites) throw IOException("simulated write failure")
+        flow.value = flow.value.copy(
+            lastShownMeaningId = lastShownMeaningId,
+            lastShownMeaningNumber = lastShownMeaningNumber.coerceAtLeast(0),
+            shownMeaningIdsRaw = shownMeaningIdsRaw
+        )
+    }
     override suspend fun restoreSnapshot(snapshot: StoredTasbihState) {
         flow.value = snapshot
     }

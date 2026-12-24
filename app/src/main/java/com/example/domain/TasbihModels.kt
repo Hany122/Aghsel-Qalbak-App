@@ -443,6 +443,7 @@ sealed interface ActiveSheet {
     data object ExternalDhikrHistory : ActiveSheet
     data object GoodDeedsDetails : ActiveSheet
     data object SinsDetails : ActiveSheet
+    data object MeaningsLibrary : ActiveSheet
     data class EditDhikr(val item: DhikrConfigEntity) : ActiveSheet
     data class DeleteDhikrConfirm(val item: DhikrConfigEntity) : ActiveSheet
 }
@@ -707,6 +708,10 @@ data class TasbihUiState(
     val goalHistory: List<GoalDeedsSummary> = emptyList(),
     val goodDeedsTick: Long = 0L,
     val sinsTick: Long = 0L,
+    val lastShownMeaningId: String? = null,
+    val lastShownMeaningNumber: Int = 0,
+    val shownMeaningIds: Set<String> = emptySet(),
+    val activeMeaningPopup: IstighfarMeaning? = null,
     val settingsScrollToSinsTrigger: Long = 0L,
     val healingSpots: List<HeartImpactSpot> = emptyList(),
     val pendingBeadDrops: List<ActiveBeadDrop> = emptyList(),
