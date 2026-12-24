@@ -583,8 +583,9 @@ class IstighfarMeaningsLogicTest {
 
         assertEquals(BigInteger.ZERO, vm.uiState.value.currentCount)
         assertEquals(BigInteger.valueOf(100L), vm.uiState.value.totalIstighfarAllGoals)
-        assertEquals(BigInteger.valueOf(1000L), vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(-100L), vm.uiState.value.openSinsCounter)
+        assertEquals(BigInteger.valueOf(250L), vm.uiState.value.totalDhikrAllGoals)
+        assertEquals(BigInteger.valueOf(2500L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-250L), vm.uiState.value.openSinsCounter)
         assertEquals(1L, vm.uiState.value.lastShownMeaningMilestone)
         assertEquals(setOf("ISTIGHFAR_BATCH_01_001"), vm.uiState.value.shownMeaningIds)
 

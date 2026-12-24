@@ -863,9 +863,9 @@ fun MainTasbihScreen(
             GoodDeedsDetailsDialog(
                 currentGoalGoodDeeds = uiState.currentGoalGoodDeeds,
                 cumulativeGoodDeeds = uiState.goodDeedsCount,
-                totalIstighfarAllGoals = uiState.totalIstighfarAllGoals,
-                directIstighfarAllGoals = uiState.directIstighfarAllGoals,
-                externalIstighfarAllGoals = uiState.externalIstighfarAllGoals,
+                totalIstighfarAllGoals = maxOf(uiState.totalDhikrAllGoals, uiState.totalIstighfarAllGoals),
+                directIstighfarAllGoals = maxOf(uiState.directDhikrAllGoals, uiState.directIstighfarAllGoals),
+                externalIstighfarAllGoals = maxOf(uiState.externalDhikrAllGoals, uiState.externalIstighfarAllGoals),
                 goalHistory = uiState.goalHistory,
                 onDismiss = onCloseSheet
             )

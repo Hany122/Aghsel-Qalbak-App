@@ -111,6 +111,18 @@ private class AwradFakeRepository(
         stored.value = stored.value.copy(awradDataRepairVersion = version)
     }
 
+    override suspend fun saveUniversalDhikrTotals(
+        totalDhikrAllGoals: BigInteger,
+        directDhikrAllGoals: BigInteger,
+        externalDhikrAllGoals: BigInteger
+    ) {
+        stored.value = stored.value.copy(
+            totalDhikrAllGoals = totalDhikrAllGoals,
+            directDhikrAllGoals = directDhikrAllGoals,
+            externalDhikrAllGoals = externalDhikrAllGoals
+        )
+    }
+
     override suspend fun createLocalSafetyBackupIfNeeded(backupKey: String): Boolean {
         if (backupKey in backupKeysCreated) return false
         backupKeysCreated.add(backupKey)
@@ -439,7 +451,9 @@ class AwradGoalsLogicTest {
         runCurrent()
         assertEquals(BigInteger.valueOf(100L), vm.uiState.value.currentCount)
         assertEquals(BigInteger.valueOf(300L), vm.uiState.value.safeTarget)
-        assertEquals(BigInteger.ZERO, vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(1000L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-100L), vm.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.totalIstighfarAllGoals)
 
         // 2) Create Goal 2: أستغفر الله (target 500), do NOT auto-activate first (default false)
         assertTrue(vm.createGoal("أستغفر الله", "٥٠٠", "ورد المساء", activateImmediately = false))
@@ -448,7 +462,7 @@ class AwradGoalsLogicTest {
         assertEquals(2, vm.uiState.value.goals.size)
         val goal2Id = vm.uiState.value.goals.first { it.dhikrText == "أستغفر الله" }.id
 
-        // Switch to Goal 2 and complete 200 / 500
+        // Switch to Goal 2 and complete 200 / 500 -> universal total 300 (3,000 / -300), Istighfar-only 200
         vm.activateGoal(goal2Id)
         runCurrent()
         assertEquals(goal2Id, vm.uiState.value.activeGoalId)
@@ -457,16 +471,17 @@ class AwradGoalsLogicTest {
         repeat(200) { vm.incrementManual() }
         runCurrent()
         assertEquals(BigInteger.valueOf(200L), vm.uiState.value.currentCount)
-        assertEquals(BigInteger.valueOf(2000L), vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(-200L), vm.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(3000L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-300L), vm.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(200L), vm.uiState.value.totalIstighfarAllGoals)
 
-        // 3) Switch back to Goal 1 (سبحان الله) -> exact 100 / 300, Istighfar totals untouched!
+        // 3) Switch back to Goal 1 (سبحان الله) -> exact 100 / 300, universal totals untouched!
         vm.activateGoal(goal1Id)
         runCurrent()
         assertEquals(BigInteger.valueOf(100L), vm.uiState.value.currentCount)
         assertEquals(BigInteger.valueOf(300L), vm.uiState.value.safeTarget)
-        assertEquals(BigInteger.valueOf(2000L), vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(-200L), vm.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(3000L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-300L), vm.uiState.value.displayedSinsValue)
 
         // 4) Return to Goal 2 (أستغفر الله) -> exact 200 / 500
         vm.activateGoal(goal2Id)
@@ -516,10 +531,11 @@ class AwradGoalsLogicTest {
         assertEquals(BigInteger.valueOf(202L), restarted.uiState.value.goals.first { it.id == goal2Id }.effectiveCurrentCountBig)
         assertEquals(BigInteger.valueOf(100L), restarted.uiState.value.goals.first { it.id == goal1Id }.effectiveCurrentCountBig)
         assertEquals(goal3Id, restarted.uiState.value.externalDhikrLogs.first().goalId)
-        // Non-Istighfar Goal 3 external add does NOT touch Istighfar/good deeds/sins
+        // Goal 3 external add (+50 الحمد لله) updates universal totals (100+202+50 = 352) while Istighfar-only stays 202
         assertEquals(BigInteger.valueOf(202L), restarted.uiState.value.totalIstighfarAllGoals)
-        assertEquals(BigInteger.valueOf(2020L), restarted.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(-202L), restarted.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(352L), restarted.uiState.value.totalDhikrAllGoals)
+        assertEquals(BigInteger.valueOf(3520L), restarted.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-352L), restarted.uiState.value.displayedSinsValue)
 
         // Edit target without resetting count, pause/resume, delete (cannot delete sole goal)
         assertTrue(restarted.updateGoalTarget(goal3Id, "2000"))
@@ -694,16 +710,20 @@ class AwradGoalsLogicTest {
         assertEquals(BigInteger.valueOf(3230L), istighfarGoal.effectiveCurrentCountBig)
         assertEquals(BigInteger.valueOf(12000L), istighfarGoal.effectiveTargetBig)
 
-        // Zero doubling or mutation of good deeds / sins
-        assertEquals(BigInteger.valueOf(32300L), vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(-3230L), vm.uiState.value.displayedSinsValue)
+        // Universal reconciliation across ALL existing dhikr records (3,230 أستغفر الله + 2 سبحان الله = 3,232)
+        assertEquals(BigInteger.valueOf(3230L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(3232L), vm.uiState.value.totalDhikrAllGoals)
+        assertEquals(BigInteger.valueOf(32320L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-3232L), vm.uiState.value.displayedSinsValue)
 
-        // Increment سبحان الله 2 -> 5 via home counter; أستغفر الله & deeds/sins must stay untouched
+        // Increment سبحان الله 2 -> 5 via home counter; أستغفر الله stays 3,230 while universal total becomes 3,235
         repeat(3) { vm.incrementManual() }
         runCurrent()
         assertEquals(BigInteger.valueOf(5L), vm.uiState.value.currentCount)
-        assertEquals(BigInteger.valueOf(32300L), vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(-3230L), vm.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(3230L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(3235L), vm.uiState.value.totalDhikrAllGoals)
+        assertEquals(BigInteger.valueOf(32350L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-3235L), vm.uiState.value.displayedSinsValue)
         assertEquals(
             BigInteger.valueOf(3230L),
             vm.uiState.value.goals.first { it.dhikrText == "أستغفر الله" }.effectiveCurrentCountBig
@@ -717,12 +737,14 @@ class AwradGoalsLogicTest {
         assertEquals(BigInteger.valueOf(3230L), vm.uiState.value.currentCount)
         assertEquals(BigInteger.valueOf(12000L), vm.uiState.value.safeTarget)
 
-        // Increment أستغفر الله 3,230 -> 3,231; deeds -> 32,310; sins -> -3,231; سبحان الله stays 5 / 15
+        // Increment أستغفر الله 3,230 -> 3,231; universal 3,236 -> deeds 32,360; sins -3,236; سبحان الله stays 5 / 15
         vm.incrementManual()
         runCurrent()
         assertEquals(BigInteger.valueOf(3231L), vm.uiState.value.currentCount)
-        assertEquals(BigInteger.valueOf(32310L), vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(-3231L), vm.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(3231L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(3236L), vm.uiState.value.totalDhikrAllGoals)
+        assertEquals(BigInteger.valueOf(32360L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-3236L), vm.uiState.value.displayedSinsValue)
         assertEquals(
             BigInteger.valueOf(5L),
             vm.uiState.value.goals.first { it.dhikrText == "سبحان الله" }.effectiveCurrentCountBig
@@ -754,8 +776,9 @@ class AwradGoalsLogicTest {
             BigInteger.valueOf(5L),
             restarted.uiState.value.goals.first { it.dhikrText == "سبحان الله" }.effectiveCurrentCountBig
         )
-        assertEquals(BigInteger.valueOf(32310L), restarted.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(-3231L), restarted.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(3236L), restarted.uiState.value.totalDhikrAllGoals)
+        assertEquals(BigInteger.valueOf(32360L), restarted.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-3236L), restarted.uiState.value.displayedSinsValue)
 
         // Intentional reset after repair must stay 0 across restart (never resurrected!)
         restarted.selectDhikrConfig(subhanCfg)
@@ -859,8 +882,11 @@ class AwradGoalsLogicTest {
             BigInteger.valueOf(3232L),
             vm.uiState.value.goals.first { it.dhikrText == "أستغفر الله" }.effectiveCurrentCountBig
         )
-        assertEquals(BigInteger.valueOf(32320L), vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(-3232L), vm.uiState.value.displayedSinsValue)
+        // 3,232 أستغفر الله + 2 سبحان الله + 3 external سبحان الله = 3,237 total dhikr -> 32,370 / -3,237
+        assertEquals(BigInteger.valueOf(3232L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(3237L), vm.uiState.value.totalDhikrAllGoals)
+        assertEquals(BigInteger.valueOf(32370L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-3237L), vm.uiState.value.displayedSinsValue)
     }
 
     @Test
@@ -917,12 +943,144 @@ class AwradGoalsLogicTest {
         runCurrent()
 
         // Must preserve 200 (never resurrect archived 1,000!) and still create سبحان الله = 2 / 15
+        // Universal good deeds include all existing dhikrs (1,200 + 2 = 1,202 -> 12,020 / -1,202)
         assertEquals(BigInteger.valueOf(200L), vm.uiState.value.currentCount)
         assertEquals(
             BigInteger.valueOf(2L),
             vm.uiState.value.goals.first { it.dhikrText == "سبحان الله" }.effectiveCurrentCountBig
         )
-        assertEquals(BigInteger.valueOf(12000L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(1202L), vm.uiState.value.totalDhikrAllGoals)
+        assertEquals(BigInteger.valueOf(12020L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-1202L), vm.uiState.value.displayedSinsValue)
+    }
+
+    @Test
+    fun universalDhikrRewardsCountAllTypesAcrossSwitchingExternalAutoPlayAndRestart() = runTest {
+        val repo = AwradFakeRepository(
+            initial = StoredTasbihState(
+                selectedDhikr = "أستغفر الله",
+                currentCount = BigInteger.ZERO,
+                targetCount = BigInteger.valueOf(500L),
+                sinsCalculationMode = SinsCalculationMode.OPEN_DECREMENT
+            )
+        )
+        val vm = TasbihViewModel(repo, SilentAwradFeedback())
+        runCurrent()
+
+        val istighfar = vm.uiState.value.dhikrItems.first { it.text == "أستغفر الله" }
+        val subhan = vm.uiState.value.dhikrItems.first { it.text == "سبحان الله" }
+        val hamd = vm.uiState.value.dhikrItems.first { it.text == "الحمد لله" }
+        val takbir = vm.uiState.value.dhikrItems.first { it.text == "الله أكبر" }
+        val tahlil = vm.uiState.value.dhikrItems.first { it.text == "لا إله إلا الله" }
+        val salawat = vm.uiState.value.dhikrItems.first { it.text == "اللهم صل وسلم على نبينا محمد" }
+
+        // 1) 100 استغفار -> 1,000 حسنة، -100 سيئات
+        vm.selectDhikrConfig(istighfar)
+        vm.selectTarget(500)
+        repeat(100) { vm.incrementManual() }
+        runCurrent()
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.totalDhikrAllGoals)
+        assertEquals(BigInteger.valueOf(1000L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-100L), vm.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(1, vm.uiState.value.activeMeaningPopup?.number)
+        vm.dismissMeaningPopup()
+
+        // 2) +100 سبحان الله -> الإجمالي 200، الحسنات 2,000، السيئات -200 (دون إطلاق نافذة معاني الاستغفار)
+        vm.selectDhikrConfig(subhan)
+        vm.selectTarget(500)
+        repeat(100) { vm.incrementManual() }
+        runCurrent()
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(200L), vm.uiState.value.totalDhikrAllGoals)
+        assertEquals(BigInteger.valueOf(2000L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-200L), vm.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(100L), vm.uiState.value.totalIstighfarAllGoals)
+        assertEquals(null, vm.uiState.value.activeMeaningPopup)
+
+        // 3) +50 الحمد لله -> الإجمالي 250، الحسنات 2,500، السيئات -250
+        vm.selectDhikrConfig(hamd)
+        vm.selectTarget(500)
+        repeat(50) { vm.incrementManual() }
+        runCurrent()
+        assertEquals(BigInteger.valueOf(50L), vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(250L), vm.uiState.value.totalDhikrAllGoals)
+        assertEquals(BigInteger.valueOf(2500L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-250L), vm.uiState.value.displayedSinsValue)
+
+        // Opening sheets/dialogs & switching goals NEVER adds or resets totals
+        vm.openSheet(ActiveSheet.GoodDeedsDetails)
+        vm.openSheet(ActiveSheet.SinsDetails)
+        vm.openSheet(ActiveSheet.ExternalDhikrHistory)
+        vm.closeSheet()
+        vm.selectDhikrConfig(istighfar)
+        vm.selectDhikrConfig(subhan)
+        vm.selectDhikrConfig(hamd)
+        runCurrent()
+        assertEquals(BigInteger.valueOf(250L), vm.uiState.value.totalDhikrAllGoals)
+        assertEquals(BigInteger.valueOf(2500L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-250L), vm.uiState.value.displayedSinsValue)
+
+        // Deduplication: same operationId must NEVER count twice (direct & external)
+        vm.incrementManual(operationId = "dup-direct-1")
+        vm.incrementManual(operationId = "dup-direct-1")
+        runCurrent()
+        assertEquals(BigInteger.valueOf(251L), vm.uiState.value.totalDhikrAllGoals)
+        assertTrue(vm.addExternalDhikrCount("9", operationId = "dup-ext-9"))
+        assertFalse(vm.addExternalDhikrCount("9", operationId = "dup-ext-9"))
+        runCurrent()
+        assertEquals(BigInteger.valueOf(260L), vm.uiState.value.totalDhikrAllGoals)
+        assertEquals(BigInteger.valueOf(2600L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-260L), vm.uiState.value.displayedSinsValue)
+
+        // All remaining dhikrs + custom dhikr + auto-play tick
+        vm.selectDhikrConfig(takbir)
+        vm.incrementManual()
+        vm.selectDhikrConfig(tahlil)
+        vm.incrementManual()
+        vm.selectDhikrConfig(salawat)
+        vm.incrementManual()
+        assertTrue(vm.addCustomDhikr("سبحان الله العظيم وبحمده", "100"))
+        runCurrent()
+        vm.setPlaybackSpeedMultiplier(2.0f)
+        vm.startAutoPlay()
+        runCurrent()
+        advanceTimeBy(1000L) // 2 auto-play ticks on custom dhikr
+        runCurrent()
+        vm.stopAutoPlay()
+        assertEquals(BigInteger.valueOf(265L), vm.uiState.value.totalDhikrAllGoals)
+        assertEquals(BigInteger.valueOf(2650L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-265L), vm.uiState.value.displayedSinsValue)
+
+        // Restart preserves exact universal totals & individual goal counters
+        val restarted = TasbihViewModel(repo, SilentAwradFeedback())
+        runCurrent()
+        assertEquals(BigInteger.valueOf(265L), restarted.uiState.value.totalDhikrAllGoals)
+        assertEquals(BigInteger.valueOf(2650L), restarted.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-265L), restarted.uiState.value.displayedSinsValue)
+        assertEquals(
+            BigInteger.valueOf(100L),
+            restarted.uiState.value.goals.first { it.dhikrText == "أستغفر الله" }.effectiveCurrentCountBig
+        )
+        assertEquals(
+            BigInteger.valueOf(100L),
+            restarted.uiState.value.goals.first { it.dhikrText == "سبحان الله" }.effectiveCurrentCountBig
+        )
+
+        // Defined balance mode decrements on ALL dhikr types and never drops below 0
+        restarted.setSinsCalculationMode(SinsCalculationMode.DEFINED_BALANCE)
+        assertTrue(restarted.setSymbolicSinsBalance("5"))
+        runCurrent()
+        restarted.selectDhikrConfig(subhan)
+        repeat(3) { restarted.incrementManual() }
+        runCurrent()
+        assertEquals(BigInteger.valueOf(2L), restarted.uiState.value.displayedSinsValue)
+        restarted.selectDhikrConfig(hamd)
+        repeat(4) { restarted.incrementManual() }
+        runCurrent()
+        assertEquals(BigInteger.ZERO, restarted.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(272L), restarted.uiState.value.totalDhikrAllGoals)
+        assertEquals(BigInteger.valueOf(2720L), restarted.uiState.value.goodDeedsCount)
     }
 
     @Test

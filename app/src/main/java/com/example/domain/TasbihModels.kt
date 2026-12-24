@@ -524,8 +524,10 @@ data class GoalDeedsSummary(
 }
 
 object GoodDeedsConfig {
-    const val GOOD_DEEDS_PER_ISTIGHFAR = 10L
-    const val SINS_DECREASE_PER_ISTIGHFAR = 1L
+    const val GOOD_DEEDS_PER_DHIKR = 10L
+    const val SINS_DECREASE_PER_DHIKR = 1L
+    const val GOOD_DEEDS_PER_ISTIGHFAR = GOOD_DEEDS_PER_DHIKR
+    const val SINS_DECREASE_PER_ISTIGHFAR = SINS_DECREASE_PER_DHIKR
     val SYMBOLIC_SINS_PRESETS: List<Int> = listOf(0, 33, 100, 500, 1000)
 }
 
@@ -564,7 +566,11 @@ data class DeedsUpdateResult(
     val updatedCurrentGoalSinsDecreased: BigInteger,
     val updatedTotalSinsDecreased: BigInteger,
     val shouldTickGoodDeeds: Boolean,
-    val shouldTickSins: Boolean
+    val shouldTickSins: Boolean,
+    val hasDhikrUpdate: Boolean = false,
+    val updatedTotalDhikr: BigInteger = BigInteger.ZERO,
+    val updatedDirectDhikr: BigInteger = BigInteger.ZERO,
+    val updatedExternalDhikr: BigInteger = BigInteger.ZERO
 )
 
 /**
@@ -586,8 +592,20 @@ object DhikrDeedsCalculator {
     ): DeedsUpdateResult {
         val safeSins = state.sinsCount.max(BigInteger.ZERO)
         val safeOpenSins = state.openSinsCounter
-        val isIstighfar = amount > BigInteger.ZERO && TasbihStatisticsCalculator.isIstighfar(dhikrText)
-        if (!isIstighfar) {
+        val baseTotalDhikr = maxOf(
+            state.totalDhikrAllGoals.max(BigInteger.ZERO),
+            state.totalIstighfarAllGoals.max(BigInteger.ZERO)
+        )
+        val baseDirectDhikr = maxOf(
+            state.directDhikrAllGoals.max(BigInteger.ZERO),
+            state.directIstighfarAllGoals.max(BigInteger.ZERO)
+        )
+        val baseExternalDhikr = maxOf(
+            state.externalDhikrAllGoals.max(BigInteger.ZERO),
+            state.externalIstighfarAllGoals.max(BigInteger.ZERO)
+        )
+        val hasDhikrUpdate = amount > BigInteger.ZERO
+        if (!hasDhikrUpdate) {
             return DeedsUpdateResult(
                 isIstighfar = false,
                 addedGoodDeeds = BigInteger.ZERO,
@@ -602,14 +620,35 @@ object DhikrDeedsCalculator {
                 updatedCurrentGoalSinsDecreased = state.currentGoalSinsDecreased,
                 updatedTotalSinsDecreased = state.totalSinsDecreasedAllGoals,
                 shouldTickGoodDeeds = false,
-                shouldTickSins = false
+                shouldTickSins = false,
+                hasDhikrUpdate = false,
+                updatedTotalDhikr = baseTotalDhikr,
+                updatedDirectDhikr = baseDirectDhikr,
+                updatedExternalDhikr = baseExternalDhikr
             )
         }
 
-        val addedGoodDeeds = amount.multiply(BigInteger.valueOf(GoodDeedsConfig.GOOD_DEEDS_PER_ISTIGHFAR))
-        val sinUnitsRequested = amount.multiply(BigInteger.valueOf(GoodDeedsConfig.SINS_DECREASE_PER_ISTIGHFAR))
+        val isIstighfar = TasbihStatisticsCalculator.isIstighfar(dhikrText)
+        val addedGoodDeeds = amount.multiply(BigInteger.valueOf(GoodDeedsConfig.GOOD_DEEDS_PER_DHIKR))
+        val sinUnitsRequested = amount.multiply(BigInteger.valueOf(GoodDeedsConfig.SINS_DECREASE_PER_DHIKR))
 
-        val updatedTotalIstighfar = state.totalIstighfarAllGoals.add(amount)
+        val updatedTotalDhikr = baseTotalDhikr.add(amount)
+        val updatedDirectDhikr = if (source == DhikrSource.DIRECT) baseDirectDhikr.add(amount) else baseDirectDhikr
+        val updatedExternalDhikr = if (source == DhikrSource.EXTERNAL) baseExternalDhikr.add(amount) else baseExternalDhikr
+
+        val updatedCurrentGoalIstighfar = if (isIstighfar) state.currentGoalIstighfarCount.add(amount) else state.currentGoalIstighfarCount
+        val updatedTotalIstighfar = if (isIstighfar) state.totalIstighfarAllGoals.add(amount) else state.totalIstighfarAllGoals
+        val updatedDirectIstighfar = if (isIstighfar && source == DhikrSource.DIRECT) {
+            state.directIstighfarAllGoals.add(amount)
+        } else {
+            state.directIstighfarAllGoals
+        }
+        val updatedExternalIstighfar = if (isIstighfar && source == DhikrSource.EXTERNAL) {
+            state.externalIstighfarAllGoals.add(amount)
+        } else {
+            state.externalIstighfarAllGoals
+        }
+
         val decreasedSins: BigInteger
         val updatedSins: BigInteger
         val updatedOpenSins: BigInteger
@@ -622,37 +661,30 @@ object DhikrDeedsCalculator {
             SinsCalculationMode.OPEN_DECREMENT -> {
                 decreasedSins = sinUnitsRequested
                 updatedSins = safeSins
-                // Unified single source of truth: sinsIndicator = -eligibleIstighfarCount.
-                updatedOpenSins = updatedTotalIstighfar.negate()
+                // Unified single source of truth across ALL dhikr types: sinsIndicator = -totalDhikrCount.
+                updatedOpenSins = updatedTotalDhikr.negate()
             }
         }
 
-        val updatedDirect = if (source == DhikrSource.DIRECT) {
-            state.directIstighfarAllGoals.add(amount)
-        } else {
-            state.directIstighfarAllGoals
-        }
-        val updatedExternal = if (source == DhikrSource.EXTERNAL) {
-            state.externalIstighfarAllGoals.add(amount)
-        } else {
-            state.externalIstighfarAllGoals
-        }
-
         return DeedsUpdateResult(
-            isIstighfar = true,
+            isIstighfar = isIstighfar,
             addedGoodDeeds = addedGoodDeeds,
             decreasedSins = decreasedSins,
             updatedGoodDeeds = state.goodDeedsCount.add(addedGoodDeeds),
             updatedSins = updatedSins,
             updatedOpenSinsCounter = updatedOpenSins,
-            updatedCurrentGoalIstighfar = state.currentGoalIstighfarCount.add(amount),
+            updatedCurrentGoalIstighfar = updatedCurrentGoalIstighfar,
             updatedTotalIstighfar = updatedTotalIstighfar,
-            updatedDirectIstighfar = updatedDirect,
-            updatedExternalIstighfar = updatedExternal,
+            updatedDirectIstighfar = updatedDirectIstighfar,
+            updatedExternalIstighfar = updatedExternalIstighfar,
             updatedCurrentGoalSinsDecreased = state.currentGoalSinsDecreased.add(decreasedSins),
             updatedTotalSinsDecreased = state.totalSinsDecreasedAllGoals.add(decreasedSins),
             shouldTickGoodDeeds = true,
-            shouldTickSins = decreasedSins > BigInteger.ZERO
+            shouldTickSins = decreasedSins > BigInteger.ZERO,
+            hasDhikrUpdate = true,
+            updatedTotalDhikr = updatedTotalDhikr,
+            updatedDirectDhikr = updatedDirectDhikr,
+            updatedExternalDhikr = updatedExternalDhikr
         )
     }
 }
@@ -715,6 +747,9 @@ data class TasbihUiState(
     val totalIstighfarAllGoals: BigInteger = BigInteger.ZERO,
     val directIstighfarAllGoals: BigInteger = BigInteger.ZERO,
     val externalIstighfarAllGoals: BigInteger = BigInteger.ZERO,
+    val totalDhikrAllGoals: BigInteger = BigInteger.ZERO,
+    val directDhikrAllGoals: BigInteger = BigInteger.ZERO,
+    val externalDhikrAllGoals: BigInteger = BigInteger.ZERO,
     val currentGoalSinsDecreased: BigInteger = BigInteger.ZERO,
     val totalSinsDecreasedAllGoals: BigInteger = BigInteger.ZERO,
     val goalHistory: List<GoalDeedsSummary> = emptyList(),
@@ -751,15 +786,19 @@ data class TasbihUiState(
     val displayedSinsValue: BigInteger
         get() = when (sinsCalculationMode) {
             SinsCalculationMode.DEFINED_BALANCE -> sinsCount.max(BigInteger.ZERO)
-            // Unified single source of truth: sins indicator strictly mirrors -eligibleIstighfarCount.
-            SinsCalculationMode.OPEN_DECREMENT -> totalIstighfarAllGoals.max(BigInteger.ZERO).negate()
+            // Unified single source of truth across ALL dhikr types: sinsIndicator = -totalDhikrCount.
+            SinsCalculationMode.OPEN_DECREMENT -> maxOf(
+                totalDhikrAllGoals.max(BigInteger.ZERO),
+                totalIstighfarAllGoals.max(BigInteger.ZERO)
+            ).negate()
         }
 
     val activeGoal: WirdGoalEntity?
         get() = goals.firstOrNull { it.id == activeGoalId }
 
     val currentGoalGoodDeeds: BigInteger
-        get() = currentGoalIstighfarCount.multiply(BigInteger.valueOf(GoodDeedsConfig.GOOD_DEEDS_PER_ISTIGHFAR))
+        get() = currentCount.max(BigInteger.ZERO)
+            .multiply(BigInteger.valueOf(GoodDeedsConfig.GOOD_DEEDS_PER_DHIKR))
     val safeTarget: BigInteger
         get() = if (targetCount > BigInteger.ZERO) targetCount else BigInteger.ONE
 

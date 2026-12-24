@@ -479,7 +479,8 @@ class GoodDeedsAndSinsLogicTest {
                 sinsCalculationMode = SinsCalculationMode.DEFINED_BALANCE,
                 goodDeedsCount = BigInteger.valueOf(40L),
                 sinsCount = BigInteger.valueOf(12L),
-                totalIstighfarAllGoals = BigInteger.valueOf(4L)
+                totalIstighfarAllGoals = BigInteger.valueOf(4L),
+                totalDhikrAllGoals = BigInteger.valueOf(4L)
             )
         )
         val vm = TasbihViewModel(repo, SilentDeedsFeedback())
@@ -492,13 +493,15 @@ class GoodDeedsAndSinsLogicTest {
         repeat(5) { vm.incrementManual() }
         runCurrent()
 
+        // All dhikr types now reward +10 good deeds and -1 sins; Istighfar-only counter stays isolated at 4.
         assertEquals(BigInteger.valueOf(5L), vm.uiState.value.currentCount)
-        assertEquals(BigInteger.valueOf(40L), vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(12L), vm.uiState.value.sinsCount)
+        assertEquals(BigInteger.valueOf(90L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(7L), vm.uiState.value.sinsCount)
         assertEquals(BigInteger.ZERO, vm.uiState.value.currentGoalIstighfarCount)
         assertEquals(BigInteger.valueOf(4L), vm.uiState.value.totalIstighfarAllGoals)
-        assertEquals(0L, vm.uiState.value.goodDeedsTick)
-        assertEquals(0L, vm.uiState.value.sinsTick)
+        assertEquals(BigInteger.valueOf(9L), vm.uiState.value.totalDhikrAllGoals)
+        assertEquals(5L, vm.uiState.value.goodDeedsTick)
+        assertEquals(5L, vm.uiState.value.sinsTick)
     }
 
     @Test
@@ -784,7 +787,7 @@ class GoodDeedsAndSinsLogicTest {
         assertEquals(BigInteger.valueOf(200L), reopened.uiState.value.currentGoalSinsDecreased)
         assertEquals(BigInteger.valueOf(200L), reopened.uiState.value.totalSinsDecreasedAllGoals)
 
-        // 7) Non-Istighfar external addition updates counter ONLY, not good deeds/sins/istighfar totals.
+        // 7) Non-Istighfar external addition updates universal good deeds/totals while keeping Istighfar-only totals isolated.
         val subhanAllah = reopened.uiState.value.dhikrItems.first { it.text == "سبحان الله" }
         reopened.selectDhikrConfig(subhanAllah)
         runCurrent()
@@ -792,8 +795,10 @@ class GoodDeedsAndSinsLogicTest {
         runCurrent()
         assertEquals(BigInteger.ZERO, reopened.uiState.value.currentGoalIstighfarCount)
         assertEquals(BigInteger.valueOf(275L), reopened.uiState.value.totalIstighfarAllGoals)
-        assertEquals(BigInteger.valueOf(2750L), reopened.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(315L), reopened.uiState.value.totalDhikrAllGoals)
+        assertEquals(BigInteger.valueOf(3150L), reopened.uiState.value.goodDeedsCount)
         assertEquals(BigInteger.valueOf(175L), reopened.uiState.value.externalIstighfarAllGoals)
+        assertEquals(BigInteger.valueOf(215L), reopened.uiState.value.externalDhikrAllGoals)
     }
 
     @Test
@@ -1042,14 +1047,15 @@ class GoodDeedsAndSinsLogicTest {
         assertEquals(BigInteger.valueOf(-1L), vm.uiState.value.openSinsCounter)
         assertEquals(BigInteger.valueOf(-1L), vm.uiState.value.displayedSinsValue)
 
-        // Switching to non-Istighfar tasbih does NOT affect good deeds or open sins.
+        // Switching to non-Istighfar tasbih updates universal good deeds & open sins while keeping Istighfar-only counter at 1.
         val subhanAllah = vm.uiState.value.dhikrItems.first { it.text == "سبحان الله" }
         vm.selectDhikrConfig(subhanAllah)
         repeat(5) { vm.incrementManual() }
         runCurrent()
         assertEquals(BigInteger.ONE, vm.uiState.value.totalIstighfarAllGoals)
-        assertEquals(BigInteger.TEN, vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(-1L), vm.uiState.value.openSinsCounter)
+        assertEquals(BigInteger.valueOf(6L), vm.uiState.value.totalDhikrAllGoals)
+        assertEquals(BigInteger.valueOf(60L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-6L), vm.uiState.value.openSinsCounter)
     }
 
     @Test
@@ -1130,24 +1136,26 @@ class GoodDeedsAndSinsLogicTest {
         assertEquals(BigInteger.valueOf(30880L), vm.uiState.value.goodDeedsCount)
         assertEquals(BigInteger.valueOf(-3088L), vm.uiState.value.displayedSinsValue)
 
-        // Switch to non-Istighfar goal (سبحان الله) -> Istighfar/deeds/sins stay strictly unchanged.
+        // Switch to non-Istighfar goal (سبحان الله) -> universal rewards count +15; Istighfar-only stays 3,088.
         val subhan = vm.uiState.value.dhikrItems.first { it.text == "سبحان الله" }
         vm.selectDhikrConfig(subhan)
         repeat(15) { vm.incrementManual() }
         runCurrent()
         assertEquals(BigInteger.valueOf(3088L), vm.uiState.value.totalIstighfarAllGoals)
-        assertEquals(BigInteger.valueOf(30880L), vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(-3088L), vm.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(3103L), vm.uiState.value.totalDhikrAllGoals)
+        assertEquals(BigInteger.valueOf(31030L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-3103L), vm.uiState.value.displayedSinsValue)
 
-        // Switch back to Istighfar and advance 12 more -> 3,100 -> 31,000 / -3,100.
+        // Switch back to Istighfar and advance 12 more -> Istighfar 3,100, total dhikr 3,115 -> 31,150 / -3,115.
         val istighfar = vm.uiState.value.dhikrItems.first { it.text == "أستغفر الله" }
         vm.selectDhikrConfig(istighfar)
         repeat(12) { vm.incrementManual() }
         runCurrent()
         assertEquals(BigInteger.valueOf(3100L), vm.uiState.value.totalIstighfarAllGoals)
-        assertEquals(BigInteger.valueOf(31000L), vm.uiState.value.goodDeedsCount)
-        assertEquals(BigInteger.valueOf(-3100L), vm.uiState.value.openSinsCounter)
-        assertEquals(BigInteger.valueOf(-3100L), vm.uiState.value.displayedSinsValue)
+        assertEquals(BigInteger.valueOf(3115L), vm.uiState.value.totalDhikrAllGoals)
+        assertEquals(BigInteger.valueOf(31150L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-3115L), vm.uiState.value.openSinsCounter)
+        assertEquals(BigInteger.valueOf(-3115L), vm.uiState.value.displayedSinsValue)
     }
 }
 
@@ -1343,7 +1351,7 @@ class GoodDeedsAndSinsUiTest {
         )
 
         composeRule.onNodeWithTag("good_deeds_details_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("details_current_goal_good_deeds", useUnmergedTree = true).assertTextEquals("500")
+        composeRule.onNodeWithTag("details_current_goal_good_deeds", useUnmergedTree = true).assertTextEquals("11,000")
         composeRule.onNodeWithTag("details_cumulative_good_deeds", useUnmergedTree = true).assertTextEquals("2,500")
         composeRule.onNodeWithTag("details_total_istighfar", useUnmergedTree = true).assertTextEquals("250")
         composeRule.onNodeWithTag("details_direct_istighfar", useUnmergedTree = true).assertTextEquals("175")

@@ -504,6 +504,90 @@ class TasbihViewModel(
                 }
             }
 
+            // Reconcile universal cumulative dhikr totals across ALL dhikr types (no fabrication, no doubling).
+            // Runs AFTER awrad_goals repair so corrupted rows (e.g. stale 4) never inflate totals.
+            val configsAllDhikrSum = allDhikrConfigs.fold(BigInteger.ZERO) { acc, item ->
+                acc.add(BigInteger.valueOf(item.totalCount.coerceAtLeast(0L)))
+            }
+            val goalsAllDhikrSum = resolvedGoals.fold(BigInteger.ZERO) { acc, g ->
+                acc.add(g.effectiveCurrentCountBig)
+            }
+            val dailyAllDhikrSum = initialDailyLogs.fold(BigInteger.ZERO) { acc, log ->
+                acc.add(BigInteger.valueOf(log.count.coerceAtLeast(0L)))
+            }
+            val externalAllDhikrSum = initialExternalLogs.fold(BigInteger.ZERO) { acc, log ->
+                acc.add(log.effectiveAddedCountBig)
+            }
+            val goodDeedsImpliedDhikr = reconciledGoodDeeds
+                .divide(BigInteger.valueOf(GoodDeedsConfig.GOOD_DEEDS_PER_DHIKR))
+            val reconciledTotalDhikr = maxOf(
+                saved.totalDhikrAllGoals.max(BigInteger.ZERO),
+                reconciledTotalIstighfar,
+                configsAllDhikrSum,
+                dailyAllDhikrSum,
+                externalAllDhikrSum,
+                goalsAllDhikrSum,
+                goodDeedsImpliedDhikr
+            )
+            val reconciledExternalDhikr = maxOf(
+                saved.externalDhikrAllGoals.max(BigInteger.ZERO),
+                reconciledExternalIstighfar,
+                externalAllDhikrSum
+            )
+            val reconciledDirectDhikr = maxOf(
+                saved.directDhikrAllGoals.max(BigInteger.ZERO),
+                reconciledDirectIstighfar,
+                reconciledTotalDhikr.subtract(reconciledExternalDhikr).max(BigInteger.ZERO)
+            )
+            val universalExpectedGoodDeeds = reconciledTotalDhikr.multiply(
+                BigInteger.valueOf(GoodDeedsConfig.GOOD_DEEDS_PER_DHIKR)
+            )
+            val universalReconciledGoodDeeds = maxOf(reconciledGoodDeeds, universalExpectedGoodDeeds)
+            val universalReconciledOpenSins = if (saved.sinsCalculationMode == SinsCalculationMode.OPEN_DECREMENT) {
+                reconciledTotalDhikr.negate()
+            } else {
+                reconciledOpenSins
+            }
+            val universalReconciledTotalSinsDecreased = if (
+                saved.sinsCalculationMode == SinsCalculationMode.OPEN_DECREMENT &&
+                reconciledTotalSinsDecreased < reconciledTotalDhikr
+            ) {
+                reconciledTotalDhikr
+            } else {
+                reconciledTotalSinsDecreased
+            }
+
+            val universalChanged = reconciledTotalDhikr != saved.totalDhikrAllGoals ||
+                reconciledDirectDhikr != saved.directDhikrAllGoals ||
+                reconciledExternalDhikr != saved.externalDhikrAllGoals
+            val universalDeedsChanged = universalReconciledGoodDeeds != reconciledGoodDeeds ||
+                universalReconciledOpenSins != reconciledOpenSins ||
+                universalReconciledTotalSinsDecreased != reconciledTotalSinsDecreased
+            if (universalDeedsChanged) {
+                runCatching {
+                    repository.saveDeedsStats(
+                        goodDeedsCount = universalReconciledGoodDeeds,
+                        sinsCount = saved.sinsCount.max(BigInteger.ZERO),
+                        openSinsCounter = universalReconciledOpenSins,
+                        currentGoalIstighfarCount = reconciledCurrentGoalIstighfar,
+                        totalIstighfarAllGoals = reconciledTotalIstighfar,
+                        directIstighfarAllGoals = reconciledDirectIstighfar,
+                        externalIstighfarAllGoals = reconciledExternalIstighfar,
+                        currentGoalSinsDecreased = saved.currentGoalSinsDecreased.max(BigInteger.ZERO),
+                        totalSinsDecreasedAllGoals = universalReconciledTotalSinsDecreased
+                    )
+                }
+            }
+            if (universalChanged) {
+                runCatching {
+                    repository.saveUniversalDhikrTotals(
+                        totalDhikrAllGoals = reconciledTotalDhikr,
+                        directDhikrAllGoals = reconciledDirectDhikr,
+                        externalDhikrAllGoals = reconciledExternalDhikr
+                    )
+                }
+            }
+
             val restoredDhikr = activeGoalEntity?.dhikrText ?: saved.selectedDhikr
             val restoredDhikrId = allDhikrConfigs.firstOrNull { it.text == restoredDhikr }?.id
                 ?: saved.selectedDhikrId
@@ -557,17 +641,20 @@ class TasbihViewModel(
                     customAudioName = saved.customAudioName,
                     healingSpots = finalSpots,
                     totalLifetimeCount = saved.totalLifetimeCount,
-                    goodDeedsCount = reconciledGoodDeeds,
+                    goodDeedsCount = universalReconciledGoodDeeds,
                     sinsCalculationMode = saved.sinsCalculationMode,
                     definedSinsInitialBalance = saved.definedSinsInitialBalance.max(BigInteger.ZERO),
                     sinsCount = saved.sinsCount.max(BigInteger.ZERO),
-                    openSinsCounter = reconciledOpenSins,
+                    openSinsCounter = universalReconciledOpenSins,
                     currentGoalIstighfarCount = restoredCurrentGoalIstighfar,
                     totalIstighfarAllGoals = reconciledTotalIstighfar,
                     directIstighfarAllGoals = reconciledDirectIstighfar,
                     externalIstighfarAllGoals = reconciledExternalIstighfar,
+                    totalDhikrAllGoals = reconciledTotalDhikr,
+                    directDhikrAllGoals = reconciledDirectDhikr,
+                    externalDhikrAllGoals = reconciledExternalDhikr,
                     currentGoalSinsDecreased = restoredCurrentGoalSinsDecreased,
-                    totalSinsDecreasedAllGoals = reconciledTotalSinsDecreased,
+                    totalSinsDecreasedAllGoals = universalReconciledTotalSinsDecreased,
                     goalHistory = parsedGoalHistory,
                     lastShownMeaningId = saved.lastShownMeaningId,
                     lastShownMeaningNumber = saved.lastShownMeaningNumber.coerceAtLeast(0),
@@ -743,7 +830,7 @@ class TasbihViewModel(
     }
 
     private suspend fun persistDeedsUpdate(result: DeedsUpdateResult) {
-        if (!result.isIstighfar) return
+        if (!result.hasDhikrUpdate && !result.isIstighfar) return
         repository.saveDeedsStats(
             goodDeedsCount = result.updatedGoodDeeds,
             sinsCount = result.updatedSins,
@@ -754,6 +841,11 @@ class TasbihViewModel(
             externalIstighfarAllGoals = result.updatedExternalIstighfar,
             currentGoalSinsDecreased = result.updatedCurrentGoalSinsDecreased,
             totalSinsDecreasedAllGoals = result.updatedTotalSinsDecreased
+        )
+        repository.saveUniversalDhikrTotals(
+            totalDhikrAllGoals = result.updatedTotalDhikr,
+            directDhikrAllGoals = result.updatedDirectDhikr,
+            externalDhikrAllGoals = result.updatedExternalDhikr
         )
     }
 
@@ -889,6 +981,9 @@ class TasbihViewModel(
                 totalIstighfarAllGoals = result.updatedTotalIstighfar,
                 directIstighfarAllGoals = result.updatedDirectIstighfar,
                 externalIstighfarAllGoals = result.updatedExternalIstighfar,
+                totalDhikrAllGoals = result.updatedTotalDhikr,
+                directDhikrAllGoals = result.updatedDirectDhikr,
+                externalDhikrAllGoals = result.updatedExternalDhikr,
                 currentGoalSinsDecreased = result.updatedCurrentGoalSinsDecreased,
                 totalSinsDecreasedAllGoals = result.updatedTotalSinsDecreased,
                 goodDeedsTick = if (result.shouldTickGoodDeeds) state.goodDeedsTick + 1L else state.goodDeedsTick,
@@ -1148,6 +1243,9 @@ class TasbihViewModel(
                             totalIstighfarAllGoals = deedsResult.updatedTotalIstighfar,
                             directIstighfarAllGoals = deedsResult.updatedDirectIstighfar,
                             externalIstighfarAllGoals = deedsResult.updatedExternalIstighfar,
+                            totalDhikrAllGoals = deedsResult.updatedTotalDhikr,
+                            directDhikrAllGoals = deedsResult.updatedDirectDhikr,
+                            externalDhikrAllGoals = deedsResult.updatedExternalDhikr,
                             currentGoalSinsDecreased = deedsResult.updatedCurrentGoalSinsDecreased,
                             totalSinsDecreasedAllGoals = deedsResult.updatedTotalSinsDecreased,
                             goodDeedsTick = if (deedsResult.shouldTickGoodDeeds) state.goodDeedsTick + 1L else state.goodDeedsTick,
@@ -1921,13 +2019,17 @@ class TasbihViewModel(
     fun setSinsCalculationMode(mode: SinsCalculationMode) {
         if (_uiState.value.sinsCalculationMode == mode) return
         val current = _uiState.value
+        val effectiveTotalDhikr = maxOf(
+            current.totalDhikrAllGoals.max(BigInteger.ZERO),
+            current.totalIstighfarAllGoals.max(BigInteger.ZERO)
+        )
         val syncedOpenSins = if (mode == SinsCalculationMode.OPEN_DECREMENT) {
-            current.totalIstighfarAllGoals.max(BigInteger.ZERO).negate()
+            effectiveTotalDhikr.negate()
         } else {
             current.openSinsCounter
         }
         val syncedTotalDecreased = if (mode == SinsCalculationMode.OPEN_DECREMENT) {
-            maxOf(current.totalSinsDecreasedAllGoals, current.totalIstighfarAllGoals.max(BigInteger.ZERO))
+            maxOf(current.totalSinsDecreasedAllGoals, effectiveTotalDhikr)
         } else {
             current.totalSinsDecreasedAllGoals
         }

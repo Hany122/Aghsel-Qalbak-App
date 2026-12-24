@@ -109,6 +109,11 @@ interface TasbihRepository {
     ): Result<Boolean>
     suspend fun saveActiveGoalId(goalId: Long?) = Unit
     suspend fun saveAwradDataRepairVersion(version: Int) = Unit
+    suspend fun saveUniversalDhikrTotals(
+        totalDhikrAllGoals: BigInteger,
+        directDhikrAllGoals: BigInteger,
+        externalDhikrAllGoals: BigInteger
+    ) = Unit
     suspend fun createLocalSafetyBackupIfNeeded(backupKey: String): Boolean = false
     suspend fun getAllDhikrConfigsOnce(): List<DhikrConfigEntity> = emptyList()
     suspend fun getAllDailyLogsOnce(): List<DailyLogEntity> = emptyList()
@@ -299,6 +304,18 @@ class DefaultTasbihRepository(
             externalIstighfarAllGoals = externalIstighfarAllGoals,
             currentGoalSinsDecreased = currentGoalSinsDecreased,
             totalSinsDecreasedAllGoals = totalSinsDecreasedAllGoals
+        )
+    }
+
+    override suspend fun saveUniversalDhikrTotals(
+        totalDhikrAllGoals: BigInteger,
+        directDhikrAllGoals: BigInteger,
+        externalDhikrAllGoals: BigInteger
+    ) {
+        preferences.saveUniversalDhikrTotals(
+            totalDhikrAllGoals = totalDhikrAllGoals,
+            directDhikrAllGoals = directDhikrAllGoals,
+            externalDhikrAllGoals = externalDhikrAllGoals
         )
     }
 
@@ -612,6 +629,9 @@ class DefaultTasbihRepository(
                 put("totalIstighfarAllGoalsText", state.totalIstighfarAllGoals.max(BigInteger.ZERO).toString())
                 put("directIstighfarAllGoalsText", state.directIstighfarAllGoals.max(BigInteger.ZERO).toString())
                 put("externalIstighfarAllGoalsText", state.externalIstighfarAllGoals.max(BigInteger.ZERO).toString())
+                put("totalDhikrAllGoalsText", state.totalDhikrAllGoals.max(BigInteger.ZERO).toString())
+                put("directDhikrAllGoalsText", state.directDhikrAllGoals.max(BigInteger.ZERO).toString())
+                put("externalDhikrAllGoalsText", state.externalDhikrAllGoals.max(BigInteger.ZERO).toString())
                 put("currentGoalSinsDecreasedText", state.currentGoalSinsDecreased.max(BigInteger.ZERO).toString())
                 put("totalSinsDecreasedAllGoalsText", state.totalSinsDecreasedAllGoals.max(BigInteger.ZERO).toString())
                 put("goalHistoryRaw", state.goalHistoryRaw)
@@ -802,7 +822,16 @@ class DefaultTasbihRepository(
                     lastShownMeaningNumber = s.optInt("lastShownMeaningNumber", 0).coerceAtLeast(0),
                     lastShownMeaningMilestone = s.optLong("lastShownMeaningMilestone", 0L).coerceAtLeast(0L),
                     shownMeaningIdsRaw = s.optString("shownMeaningIdsRaw", ""),
-                    activeGoalId = if (s.isNull("activeGoalId")) null else s.optLong("activeGoalId").takeIf { it > 0L }
+                    activeGoalId = if (s.isNull("activeGoalId")) null else s.optLong("activeGoalId").takeIf { it > 0L },
+                    totalDhikrAllGoals = TasbihNumberUtils.parseNonNegativeBigInteger(
+                        s.optString("totalDhikrAllGoalsText", "")
+                    ) ?: BigInteger.ZERO,
+                    directDhikrAllGoals = TasbihNumberUtils.parseNonNegativeBigInteger(
+                        s.optString("directDhikrAllGoalsText", "")
+                    ) ?: BigInteger.ZERO,
+                    externalDhikrAllGoals = TasbihNumberUtils.parseNonNegativeBigInteger(
+                        s.optString("externalDhikrAllGoalsText", "")
+                    ) ?: BigInteger.ZERO
                 )
                 preferences.restoreSnapshot(snapshot)
                 restoredCount++

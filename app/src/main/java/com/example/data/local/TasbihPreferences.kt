@@ -70,7 +70,10 @@ data class StoredTasbihState(
     val lastShownMeaningMilestone: Long = 0L,
     val shownMeaningIdsRaw: String = "",
     val activeGoalId: Long? = null,
-    val awradDataRepairVersion: Int = 0
+    val awradDataRepairVersion: Int = 0,
+    val totalDhikrAllGoals: BigInteger = BigInteger.ZERO,
+    val directDhikrAllGoals: BigInteger = BigInteger.ZERO,
+    val externalDhikrAllGoals: BigInteger = BigInteger.ZERO
 )
 
 interface TasbihPreferences {
@@ -124,6 +127,11 @@ interface TasbihPreferences {
     )
     suspend fun saveActiveGoalId(goalId: Long?) = Unit
     suspend fun saveAwradDataRepairVersion(version: Int) = Unit
+    suspend fun saveUniversalDhikrTotals(
+        totalDhikrAllGoals: BigInteger,
+        directDhikrAllGoals: BigInteger,
+        externalDhikrAllGoals: BigInteger
+    ) = Unit
     suspend fun restoreSnapshot(snapshot: StoredTasbihState)
 }
 
@@ -175,6 +183,9 @@ class DataStoreTasbihPreferences(
         val SHOWN_MEANING_IDS_JSON = stringPreferencesKey("shown_meaning_ids_json")
         val ACTIVE_GOAL_ID = longPreferencesKey("active_goal_id")
         val AWRAD_DATA_REPAIR_VERSION = intPreferencesKey("awrad_data_repair_version")
+        val TOTAL_DHIKR_ALL_GOALS_BIG = stringPreferencesKey("total_dhikr_all_goals_big")
+        val DIRECT_DHIKR_ALL_GOALS_BIG = stringPreferencesKey("direct_dhikr_all_goals_big")
+        val EXTERNAL_DHIKR_ALL_GOALS_BIG = stringPreferencesKey("external_dhikr_all_goals_big")
     }
 
     override val stateFlow: Flow<StoredTasbihState> = context.tasbihDataStore.data
@@ -267,7 +278,13 @@ class DataStoreTasbihPreferences(
                 lastShownMeaningMilestone = (prefs[Keys.LAST_SHOWN_MEANING_MILESTONE] ?: 0L).coerceAtLeast(0L),
                 shownMeaningIdsRaw = prefs[Keys.SHOWN_MEANING_IDS_JSON] ?: "",
                 activeGoalId = prefs[Keys.ACTIVE_GOAL_ID]?.takeIf { it > 0L },
-                awradDataRepairVersion = prefs[Keys.AWRAD_DATA_REPAIR_VERSION] ?: 0
+                awradDataRepairVersion = prefs[Keys.AWRAD_DATA_REPAIR_VERSION] ?: 0,
+                totalDhikrAllGoals = TasbihNumberUtils.parseNonNegativeBigInteger(prefs[Keys.TOTAL_DHIKR_ALL_GOALS_BIG])
+                    ?: BigInteger.ZERO,
+                directDhikrAllGoals = TasbihNumberUtils.parseNonNegativeBigInteger(prefs[Keys.DIRECT_DHIKR_ALL_GOALS_BIG])
+                    ?: BigInteger.ZERO,
+                externalDhikrAllGoals = TasbihNumberUtils.parseNonNegativeBigInteger(prefs[Keys.EXTERNAL_DHIKR_ALL_GOALS_BIG])
+                    ?: BigInteger.ZERO
             )
         }
 
@@ -531,6 +548,18 @@ class DataStoreTasbihPreferences(
         }
     }
 
+    override suspend fun saveUniversalDhikrTotals(
+        totalDhikrAllGoals: BigInteger,
+        directDhikrAllGoals: BigInteger,
+        externalDhikrAllGoals: BigInteger
+    ) {
+        context.tasbihDataStore.edit { prefs ->
+            prefs[Keys.TOTAL_DHIKR_ALL_GOALS_BIG] = totalDhikrAllGoals.max(BigInteger.ZERO).toString()
+            prefs[Keys.DIRECT_DHIKR_ALL_GOALS_BIG] = directDhikrAllGoals.max(BigInteger.ZERO).toString()
+            prefs[Keys.EXTERNAL_DHIKR_ALL_GOALS_BIG] = externalDhikrAllGoals.max(BigInteger.ZERO).toString()
+        }
+    }
+
     override suspend fun restoreSnapshot(snapshot: StoredTasbihState) {
         val safeCurrent = if (snapshot.currentCount >= BigInteger.ZERO) snapshot.currentCount else BigInteger.ZERO
         val safeTarget = if (snapshot.targetCount > BigInteger.ZERO) snapshot.targetCount else BigInteger.ONE
@@ -590,6 +619,9 @@ class DataStoreTasbihPreferences(
             if (snapshot.awradDataRepairVersion > 0) {
                 prefs[Keys.AWRAD_DATA_REPAIR_VERSION] = snapshot.awradDataRepairVersion
             }
+            prefs[Keys.TOTAL_DHIKR_ALL_GOALS_BIG] = snapshot.totalDhikrAllGoals.max(BigInteger.ZERO).toString()
+            prefs[Keys.DIRECT_DHIKR_ALL_GOALS_BIG] = snapshot.directDhikrAllGoals.max(BigInteger.ZERO).toString()
+            prefs[Keys.EXTERNAL_DHIKR_ALL_GOALS_BIG] = snapshot.externalDhikrAllGoals.max(BigInteger.ZERO).toString()
         }
     }
 }
