@@ -69,7 +69,8 @@ data class StoredTasbihState(
     val lastShownMeaningNumber: Int = 0,
     val lastShownMeaningMilestone: Long = 0L,
     val shownMeaningIdsRaw: String = "",
-    val activeGoalId: Long? = null
+    val activeGoalId: Long? = null,
+    val awradDataRepairVersion: Int = 0
 )
 
 interface TasbihPreferences {
@@ -122,6 +123,7 @@ interface TasbihPreferences {
         lastShownMeaningMilestone: Long = 0L
     )
     suspend fun saveActiveGoalId(goalId: Long?) = Unit
+    suspend fun saveAwradDataRepairVersion(version: Int) = Unit
     suspend fun restoreSnapshot(snapshot: StoredTasbihState)
 }
 
@@ -172,6 +174,7 @@ class DataStoreTasbihPreferences(
         val LAST_SHOWN_MEANING_MILESTONE = longPreferencesKey("last_shown_meaning_milestone")
         val SHOWN_MEANING_IDS_JSON = stringPreferencesKey("shown_meaning_ids_json")
         val ACTIVE_GOAL_ID = longPreferencesKey("active_goal_id")
+        val AWRAD_DATA_REPAIR_VERSION = intPreferencesKey("awrad_data_repair_version")
     }
 
     override val stateFlow: Flow<StoredTasbihState> = context.tasbihDataStore.data
@@ -263,7 +266,8 @@ class DataStoreTasbihPreferences(
                 lastShownMeaningNumber = (prefs[Keys.LAST_SHOWN_MEANING_NUMBER] ?: 0).coerceAtLeast(0),
                 lastShownMeaningMilestone = (prefs[Keys.LAST_SHOWN_MEANING_MILESTONE] ?: 0L).coerceAtLeast(0L),
                 shownMeaningIdsRaw = prefs[Keys.SHOWN_MEANING_IDS_JSON] ?: "",
-                activeGoalId = prefs[Keys.ACTIVE_GOAL_ID]
+                activeGoalId = prefs[Keys.ACTIVE_GOAL_ID]?.takeIf { it > 0L },
+                awradDataRepairVersion = prefs[Keys.AWRAD_DATA_REPAIR_VERSION] ?: 0
             )
         }
 
@@ -521,6 +525,12 @@ class DataStoreTasbihPreferences(
         }
     }
 
+    override suspend fun saveAwradDataRepairVersion(version: Int) {
+        context.tasbihDataStore.edit { prefs ->
+            prefs[Keys.AWRAD_DATA_REPAIR_VERSION] = version
+        }
+    }
+
     override suspend fun restoreSnapshot(snapshot: StoredTasbihState) {
         val safeCurrent = if (snapshot.currentCount >= BigInteger.ZERO) snapshot.currentCount else BigInteger.ZERO
         val safeTarget = if (snapshot.targetCount > BigInteger.ZERO) snapshot.targetCount else BigInteger.ONE
@@ -576,6 +586,9 @@ class DataStoreTasbihPreferences(
                 prefs.remove(Keys.ACTIVE_GOAL_ID)
             } else {
                 prefs[Keys.ACTIVE_GOAL_ID] = snapshot.activeGoalId
+            }
+            if (snapshot.awradDataRepairVersion > 0) {
+                prefs[Keys.AWRAD_DATA_REPAIR_VERSION] = snapshot.awradDataRepairVersion
             }
         }
     }

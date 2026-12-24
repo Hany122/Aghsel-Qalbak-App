@@ -790,7 +790,8 @@ class GoodDeedsAndSinsLogicTest {
         runCurrent()
         assertTrue(reopened.addExternalDhikrCount("40", operationId = "op-ext-subhan"))
         runCurrent()
-        assertEquals(BigInteger.valueOf(275L), reopened.uiState.value.currentGoalIstighfarCount)
+        assertEquals(BigInteger.ZERO, reopened.uiState.value.currentGoalIstighfarCount)
+        assertEquals(BigInteger.valueOf(275L), reopened.uiState.value.totalIstighfarAllGoals)
         assertEquals(BigInteger.valueOf(2750L), reopened.uiState.value.goodDeedsCount)
         assertEquals(BigInteger.valueOf(175L), reopened.uiState.value.externalIstighfarAllGoals)
     }

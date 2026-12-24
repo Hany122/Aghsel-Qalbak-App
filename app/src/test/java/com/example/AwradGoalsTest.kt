@@ -70,15 +70,19 @@ import java.math.BigInteger
 
 private class AwradFakeRepository(
     initial: StoredTasbihState = StoredTasbihState(),
-    initialGoals: List<WirdGoalEntity> = emptyList()
+    initialGoals: List<WirdGoalEntity> = emptyList(),
+    initialConfigs: List<DhikrConfigEntity> = emptyList(),
+    initialDailyLogs: List<DailyLogEntity> = emptyList(),
+    initialExternalLogs: List<ExternalDhikrLogEntity> = emptyList()
 ) : TasbihRepository {
     val stored = MutableStateFlow(initial)
     private val sessions = MutableStateFlow<List<WirdSessionEntity>>(emptyList())
     private val customs = MutableStateFlow<List<CustomDhikrEntity>>(emptyList())
-    private val configs = MutableStateFlow<List<DhikrConfigEntity>>(emptyList())
-    private val logs = MutableStateFlow<List<DailyLogEntity>>(emptyList())
-    private val externalLogs = MutableStateFlow<List<ExternalDhikrLogEntity>>(emptyList())
+    val configs = MutableStateFlow(initialConfigs)
+    val logs = MutableStateFlow(initialDailyLogs)
+    val externalLogs = MutableStateFlow(initialExternalLogs)
     val goalsFlow = MutableStateFlow(initialGoals)
+    val backupKeysCreated = mutableListOf<String>()
     private var nextId = (initialGoals.maxOfOrNull { it.id } ?: 0L) + 1L
 
     override val storedState: Flow<StoredTasbihState> = stored.asStateFlow()
@@ -103,6 +107,19 @@ private class AwradFakeRepository(
         }
     }
 
+    override suspend fun saveAwradDataRepairVersion(version: Int) {
+        stored.value = stored.value.copy(awradDataRepairVersion = version)
+    }
+
+    override suspend fun createLocalSafetyBackupIfNeeded(backupKey: String): Boolean {
+        if (backupKey in backupKeysCreated) return false
+        backupKeysCreated.add(backupKey)
+        return true
+    }
+
+    override suspend fun getAllDhikrConfigsOnce(): List<DhikrConfigEntity> = configs.value
+    override suspend fun getAllDailyLogsOnce(): List<DailyLogEntity> = logs.value
+    override suspend fun getAllExternalDhikrLogsOnce(): List<ExternalDhikrLogEntity> = externalLogs.value
     override suspend fun getAllGoalsOnce(): List<WirdGoalEntity> = goalsFlow.value
 
     override suspend fun createGoal(goal: WirdGoalEntity): Long {
@@ -603,6 +620,343 @@ class AwradGoalsLogicTest {
             assertEquals(0, dao.countGoals())
         } finally {
             db.close()
+        }
+    }
+
+    @Test
+    fun exactScreenshotBugRestores3230And2FromSubhanAllahAndIsolatesSelectDhikrConfig() = runTest {
+        val istighfarCfg = DhikrConfigEntity(
+            id = 1L,
+            text = "أستغفر الله",
+            targetCount = 12000,
+            targetCountText = "12000",
+            totalCount = 3230L,
+            isCustom = false,
+            sortOrder = 0
+        )
+        val subhanCfg = DhikrConfigEntity(
+            id = 2L,
+            text = "سبحان الله",
+            targetCount = 15,
+            targetCountText = "15",
+            totalCount = 2L,
+            isCustom = false,
+            sortOrder = 1
+        )
+        val hamdCfg = DhikrConfigEntity(
+            id = 3L,
+            text = "الحمد لله",
+            targetCount = 33,
+            targetCountText = "33",
+            totalCount = 0L,
+            isCustom = false,
+            sortOrder = 2
+        )
+        val corruptedRow = WirdGoalEntity(
+            id = 1L,
+            dhikrText = "سبحان الله",
+            targetCountText = "15",
+            currentCountText = "4",
+            status = WirdGoalStatus.ACTIVE.id
+        )
+        val repo = AwradFakeRepository(
+            initial = StoredTasbihState(
+                selectedDhikr = "سبحان الله",
+                selectedDhikrId = 2L,
+                currentCount = BigInteger.valueOf(4L),
+                targetCount = BigInteger.valueOf(15L),
+                totalLifetimeCount = BigInteger.valueOf(3232L),
+                goodDeedsCount = BigInteger.valueOf(32300L),
+                totalIstighfarAllGoals = BigInteger.valueOf(3230L),
+                openSinsCounter = BigInteger.valueOf(-3230L),
+                sinsCalculationMode = SinsCalculationMode.OPEN_DECREMENT,
+                activeGoalId = 1L,
+                awradDataRepairVersion = 0
+            ),
+            initialGoals = listOf(corruptedRow),
+            initialConfigs = listOf(istighfarCfg, subhanCfg, hamdCfg)
+        )
+
+        val vm = TasbihViewModel(repo, SilentAwradFeedback())
+        runCurrent()
+
+        // Safety backup created BEFORE repair and repair flag persisted
+        assertEquals(listOf("pre_awrad_restore_v1"), repo.backupKeysCreated)
+        assertEquals(1, repo.stored.value.awradDataRepairVersion)
+
+        // Active screen on سبحان الله restored 4 -> 2 / 15
+        assertEquals("سبحان الله", vm.uiState.value.selectedDhikr)
+        assertEquals(BigInteger.valueOf(2L), vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(15L), vm.uiState.value.safeTarget)
+
+        // Independent row created for أستغفر الله restored to 3,230 / 12,000
+        val istighfarGoal = vm.uiState.value.goals.first { it.dhikrText == "أستغفر الله" }
+        assertEquals(BigInteger.valueOf(3230L), istighfarGoal.effectiveCurrentCountBig)
+        assertEquals(BigInteger.valueOf(12000L), istighfarGoal.effectiveTargetBig)
+
+        // Zero doubling or mutation of good deeds / sins
+        assertEquals(BigInteger.valueOf(32300L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-3230L), vm.uiState.value.displayedSinsValue)
+
+        // Increment سبحان الله 2 -> 5 via home counter; أستغفر الله & deeds/sins must stay untouched
+        repeat(3) { vm.incrementManual() }
+        runCurrent()
+        assertEquals(BigInteger.valueOf(5L), vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(32300L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-3230L), vm.uiState.value.displayedSinsValue)
+        assertEquals(
+            BigInteger.valueOf(3230L),
+            vm.uiState.value.goals.first { it.dhikrText == "أستغفر الله" }.effectiveCurrentCountBig
+        )
+
+        // Switch via DhikrPickerSheet (selectDhikrConfig) to أستغفر الله -> shows exact 3,230 / 12,000
+        vm.selectDhikrConfig(istighfarCfg)
+        runCurrent()
+        assertEquals("أستغفر الله", vm.uiState.value.selectedDhikr)
+        assertEquals(1L, vm.uiState.value.selectedDhikrId)
+        assertEquals(BigInteger.valueOf(3230L), vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(12000L), vm.uiState.value.safeTarget)
+
+        // Increment أستغفر الله 3,230 -> 3,231; deeds -> 32,310; sins -> -3,231; سبحان الله stays 5 / 15
+        vm.incrementManual()
+        runCurrent()
+        assertEquals(BigInteger.valueOf(3231L), vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(32310L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-3231L), vm.uiState.value.displayedSinsValue)
+        assertEquals(
+            BigInteger.valueOf(5L),
+            vm.uiState.value.goals.first { it.dhikrText == "سبحان الله" }.effectiveCurrentCountBig
+        )
+
+        // Switch to a brand new dhikr (الحمد لله, 0 / 33) via selectDhikrConfig
+        vm.selectDhikrConfig(hamdCfg)
+        runCurrent()
+        assertEquals("الحمد لله", vm.uiState.value.selectedDhikr)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(33L), vm.uiState.value.safeTarget)
+        assertEquals(3, vm.uiState.value.goals.size)
+
+        // Switch back and forth multiple times
+        vm.selectDhikrConfig(subhanCfg)
+        runCurrent()
+        assertEquals(BigInteger.valueOf(5L), vm.uiState.value.currentCount)
+        vm.selectDhikrConfig(istighfarCfg)
+        runCurrent()
+        assertEquals(BigInteger.valueOf(3231L), vm.uiState.value.currentCount)
+
+        // Simulate full app / phone restart (fresh ViewModel reading persisted repository)
+        val restarted = TasbihViewModel(repo, SilentAwradFeedback())
+        runCurrent()
+        assertEquals("أستغفر الله", restarted.uiState.value.selectedDhikr)
+        assertEquals(BigInteger.valueOf(3231L), restarted.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(12000L), restarted.uiState.value.safeTarget)
+        assertEquals(
+            BigInteger.valueOf(5L),
+            restarted.uiState.value.goals.first { it.dhikrText == "سبحان الله" }.effectiveCurrentCountBig
+        )
+        assertEquals(BigInteger.valueOf(32310L), restarted.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-3231L), restarted.uiState.value.displayedSinsValue)
+
+        // Intentional reset after repair must stay 0 across restart (never resurrected!)
+        restarted.selectDhikrConfig(subhanCfg)
+        runCurrent()
+        restarted.confirmResetCounter()
+        runCurrent()
+        assertEquals(BigInteger.ZERO, restarted.uiState.value.currentCount)
+        val restartedAfterReset = TasbihViewModel(repo, SilentAwradFeedback())
+        runCurrent()
+        assertEquals("سبحان الله", restartedAfterReset.uiState.value.selectedDhikr)
+        assertEquals(BigInteger.ZERO, restartedAfterReset.uiState.value.currentCount)
+        assertEquals(
+            BigInteger.valueOf(3231L),
+            restartedAfterReset.uiState.value.goals.first { it.dhikrText == "أستغفر الله" }.effectiveCurrentCountBig
+        )
+    }
+
+    @Test
+    fun exactScreenshotBugRestores3230And2FromIstighfarAndHandlesAutoPlayAndExternalAdd() = runTest {
+        val istighfarCfg = DhikrConfigEntity(
+            id = 1L,
+            text = "أستغفر الله",
+            targetCount = 12000,
+            targetCountText = "12000",
+            totalCount = 3230L,
+            isCustom = false,
+            sortOrder = 0
+        )
+        val subhanCfg = DhikrConfigEntity(
+            id = 2L,
+            text = "سبحان الله",
+            targetCount = 15,
+            targetCountText = "15",
+            totalCount = 2L,
+            isCustom = false,
+            sortOrder = 1
+        )
+        val corruptedRow = WirdGoalEntity(
+            id = 1L,
+            dhikrText = "أستغفر الله",
+            targetCountText = "12000",
+            currentCountText = "4",
+            status = WirdGoalStatus.ACTIVE.id
+        )
+        val repo = AwradFakeRepository(
+            initial = StoredTasbihState(
+                selectedDhikr = "أستغفر الله",
+                selectedDhikrId = 1L,
+                currentCount = BigInteger.valueOf(4L),
+                targetCount = BigInteger.valueOf(12000L),
+                totalLifetimeCount = BigInteger.valueOf(3232L),
+                goodDeedsCount = BigInteger.valueOf(32300L),
+                totalIstighfarAllGoals = BigInteger.valueOf(3230L),
+                openSinsCounter = BigInteger.valueOf(-3230L),
+                sinsCalculationMode = SinsCalculationMode.OPEN_DECREMENT,
+                activeGoalId = 1L,
+                awradDataRepairVersion = 0
+            ),
+            initialGoals = listOf(corruptedRow),
+            initialConfigs = listOf(istighfarCfg, subhanCfg)
+        )
+
+        val vm = TasbihViewModel(repo, SilentAwradFeedback())
+        runCurrent()
+
+        assertEquals(BigInteger.valueOf(3230L), vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(12000L), vm.uiState.value.safeTarget)
+        assertEquals(
+            BigInteger.valueOf(2L),
+            vm.uiState.value.goals.first { it.dhikrText == "سبحان الله" }.effectiveCurrentCountBig
+        )
+
+        // Start auto-play on أستغفر الله (2.0X = 500ms/tick -> 2 ticks = 3,232), then switch via selectDhikrConfig
+        vm.setPlaybackSpeedMultiplier(2.0f)
+        vm.startAutoPlay()
+        runCurrent()
+        advanceTimeBy(1000L)
+        runCurrent()
+        assertEquals(BigInteger.valueOf(3232L), vm.uiState.value.currentCount)
+
+        vm.selectDhikrConfig(subhanCfg)
+        runCurrent()
+        assertFalse(vm.uiState.value.isAutoPlaying)
+        assertEquals(2.0f, vm.uiState.value.playbackSpeedMultiplier, 0.001f)
+        advanceTimeBy(2000L)
+        runCurrent()
+        // No leaked tick into سبحان الله
+        assertEquals(BigInteger.valueOf(2L), vm.uiState.value.currentCount)
+        assertEquals(
+            BigInteger.valueOf(3232L),
+            vm.uiState.value.goals.first { it.dhikrText == "أستغفر الله" }.effectiveCurrentCountBig
+        )
+
+        // External dhikr addition applies ONLY to active goal (سبحان الله) with its goalId
+        val subhanGoalId = requireNotNull(vm.uiState.value.activeGoalId)
+        assertTrue(vm.addExternalDhikrCount("3", operationId = "ext-subhan-3"))
+        runCurrent()
+        assertEquals(BigInteger.valueOf(5L), vm.uiState.value.currentCount)
+        assertEquals(subhanGoalId, vm.uiState.value.externalDhikrLogs.first().goalId)
+        assertEquals(
+            BigInteger.valueOf(3232L),
+            vm.uiState.value.goals.first { it.dhikrText == "أستغفر الله" }.effectiveCurrentCountBig
+        )
+        assertEquals(BigInteger.valueOf(32320L), vm.uiState.value.goodDeedsCount)
+        assertEquals(BigInteger.valueOf(-3232L), vm.uiState.value.displayedSinsValue)
+    }
+
+    @Test
+    fun upgradeFromEmptyAwradGoalsRestoresProvenCountsWithoutResurrectingArchivedHistory() = runTest {
+        val istighfarCfg = DhikrConfigEntity(
+            id = 1L,
+            text = "أستغفر الله",
+            targetCount = 12000,
+            targetCountText = "12000",
+            totalCount = 1200L,
+            isCustom = false,
+            sortOrder = 0
+        )
+        val subhanCfg = DhikrConfigEntity(
+            id = 2L,
+            text = "سبحان الله",
+            targetCount = 15,
+            targetCountText = "15",
+            totalCount = 2L,
+            isCustom = false,
+            sortOrder = 1
+        )
+        // User previously archived 1,000 Istighfar, current active goal is legitimately 200.
+        val historyJson = com.example.domain.GoalDeedsSummary.serializeList(
+            listOf(
+                com.example.domain.GoalDeedsSummary(
+                    dhikrText = "أستغفر الله",
+                    targetCountText = "1000",
+                    istighfarCountText = "1000",
+                    goodDeedsText = "10000",
+                    sinsDecreasedText = "1000",
+                    completedAtMillis = 1000L
+                )
+            )
+        )
+        val repo = AwradFakeRepository(
+            initial = StoredTasbihState(
+                selectedDhikr = "أستغفر الله",
+                selectedDhikrId = 1L,
+                currentCount = BigInteger.valueOf(200L),
+                targetCount = BigInteger.valueOf(12000L),
+                totalLifetimeCount = BigInteger.valueOf(1202L),
+                goodDeedsCount = BigInteger.valueOf(12000L),
+                totalIstighfarAllGoals = BigInteger.valueOf(1200L),
+                currentGoalIstighfarCount = BigInteger.valueOf(200L),
+                goalHistoryRaw = historyJson,
+                awradDataRepairVersion = 0
+            ),
+            initialGoals = emptyList(),
+            initialConfigs = listOf(istighfarCfg, subhanCfg)
+        )
+
+        val vm = TasbihViewModel(repo, SilentAwradFeedback())
+        runCurrent()
+
+        // Must preserve 200 (never resurrect archived 1,000!) and still create سبحان الله = 2 / 15
+        assertEquals(BigInteger.valueOf(200L), vm.uiState.value.currentCount)
+        assertEquals(
+            BigInteger.valueOf(2L),
+            vm.uiState.value.goals.first { it.dhikrText == "سبحان الله" }.effectiveCurrentCountBig
+        )
+        assertEquals(BigInteger.valueOf(12000L), vm.uiState.value.goodDeedsCount)
+    }
+
+    @Test
+    fun roomFileDatabasePreservesIndependentGoalsAcrossCloseAndReopen() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = context.getDatabasePath("awrad_restart_test_${System.nanoTime()}.db")
+        try {
+            val db1 = Room.databaseBuilder(context, TasbihDatabase::class.java, dbFile.absolutePath)
+                .allowMainThreadQueries()
+                .build()
+            val dao1 = db1.tasbihDao()
+            val id1 = dao1.insertGoal(
+                WirdGoalEntity(dhikrText = "أستغفر الله", targetCountText = "12000", currentCountText = "3231")
+            )
+            val id2 = dao1.insertGoal(
+                WirdGoalEntity(dhikrText = "سبحان الله", targetCountText = "15", currentCountText = "5")
+            )
+            db1.close()
+
+            val db2 = Room.databaseBuilder(context, TasbihDatabase::class.java, dbFile.absolutePath)
+                .allowMainThreadQueries()
+                .build()
+            val dao2 = db2.tasbihDao()
+            val g1 = dao2.getGoalById(id1)
+            val g2 = dao2.getGoalById(id2)
+            assertNotNull(g1)
+            assertNotNull(g2)
+            assertEquals("3231", g1!!.currentCountText)
+            assertEquals("12000", g1.targetCountText)
+            assertEquals("5", g2!!.currentCountText)
+            assertEquals("15", g2.targetCountText)
+            db2.close()
+        } finally {
+            dbFile.delete()
         }
     }
 }

@@ -45,7 +45,20 @@ class MainActivity : ComponentActivity() {
     private val viewModel: TasbihViewModel by viewModels {
         val db = TasbihDatabase.getInstance(applicationContext)
         val prefs = DataStoreTasbihPreferences(applicationContext)
-        val repository = DefaultTasbihRepository(prefs, db.tasbihDao())
+        val repository = DefaultTasbihRepository(
+            preferences = prefs,
+            dao = db.tasbihDao(),
+            localBackupWriter = { key, json ->
+                val dir = java.io.File(applicationContext.filesDir, "safety_backups").apply { mkdirs() }
+                val file = java.io.File(dir, "$key.json")
+                if (!file.exists()) {
+                    file.writeText(json, Charsets.UTF_8)
+                    true
+                } else {
+                    false
+                }
+            }
+        )
         val feedback = AndroidTasbihFeedbackPlayer(applicationContext)
         TasbihViewModelFactory(repository, feedback)
     }

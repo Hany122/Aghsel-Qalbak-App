@@ -108,6 +108,11 @@ interface TasbihRepository {
         goalId: Long = 0L
     ): Result<Boolean>
     suspend fun saveActiveGoalId(goalId: Long?) = Unit
+    suspend fun saveAwradDataRepairVersion(version: Int) = Unit
+    suspend fun createLocalSafetyBackupIfNeeded(backupKey: String): Boolean = false
+    suspend fun getAllDhikrConfigsOnce(): List<DhikrConfigEntity> = emptyList()
+    suspend fun getAllDailyLogsOnce(): List<DailyLogEntity> = emptyList()
+    suspend fun getAllExternalDhikrLogsOnce(): List<ExternalDhikrLogEntity> = emptyList()
     suspend fun createGoal(goal: WirdGoalEntity): Long = 0L
     suspend fun getAllGoalsOnce(): List<WirdGoalEntity> = emptyList()
     suspend fun getGoalById(goalId: Long): WirdGoalEntity? = null
@@ -145,7 +150,8 @@ interface TasbihRepository {
 
 class DefaultTasbihRepository(
     private val preferences: TasbihPreferences,
-    private val dao: TasbihDao
+    private val dao: TasbihDao,
+    private val localBackupWriter: ((backupKey: String, json: String) -> Boolean)? = null
 ) : TasbihRepository {
 
     override val storedState: Flow<StoredTasbihState> = preferences.stateFlow
@@ -463,6 +469,27 @@ class DefaultTasbihRepository(
     override suspend fun saveActiveGoalId(goalId: Long?) {
         preferences.saveActiveGoalId(goalId)
     }
+
+    override suspend fun saveAwradDataRepairVersion(version: Int) {
+        preferences.saveAwradDataRepairVersion(version)
+    }
+
+    override suspend fun createLocalSafetyBackupIfNeeded(backupKey: String): Boolean {
+        val writer = localBackupWriter ?: return false
+        return runCatching {
+            val snapshotJson = exportBackupJson()
+            writer(backupKey, snapshotJson)
+        }.getOrDefault(false)
+    }
+
+    override suspend fun getAllDhikrConfigsOnce(): List<DhikrConfigEntity> =
+        dao.getAllDhikrConfigsOnce()
+
+    override suspend fun getAllDailyLogsOnce(): List<DailyLogEntity> =
+        dao.getAllDailyLogsOnce()
+
+    override suspend fun getAllExternalDhikrLogsOnce(): List<ExternalDhikrLogEntity> =
+        dao.getAllExternalDhikrLogsOnce()
 
     override suspend fun createGoal(goal: WirdGoalEntity): Long = dao.insertGoal(goal)
 

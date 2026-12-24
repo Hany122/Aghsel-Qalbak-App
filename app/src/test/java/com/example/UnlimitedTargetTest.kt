@@ -7,6 +7,7 @@ import com.example.data.local.DailyLogEntity
 import com.example.data.local.DhikrConfigEntity
 import com.example.data.local.StoredTasbihState
 import com.example.data.local.WirdSessionEntity
+import com.example.data.local.effectiveCurrentCountBig
 import com.example.data.local.effectiveTargetBig
 import com.example.data.repository.TasbihRepository
 import com.example.domain.CompletionPhase
@@ -52,6 +53,7 @@ private class BigTargetFakeRepository(
     private val logsFlow = MutableStateFlow<List<DailyLogEntity>>(emptyList())
     private val customsFlow = MutableStateFlow<List<CustomDhikrEntity>>(emptyList())
     private val externalLogsFlow = MutableStateFlow<List<com.example.data.local.ExternalDhikrLogEntity>>(emptyList())
+    private val goalsFlow = MutableStateFlow<List<com.example.data.local.WirdGoalEntity>>(emptyList())
     private var nextId = 1L
 
     override val storedState: Flow<StoredTasbihState> = storedFlow.asStateFlow()
@@ -60,6 +62,71 @@ private class BigTargetFakeRepository(
     override val dhikrConfigs: Flow<List<DhikrConfigEntity>> = configsFlow.asStateFlow()
     override val dailyLogs: Flow<List<DailyLogEntity>> = logsFlow.asStateFlow()
     override val externalDhikrLogs: Flow<List<com.example.data.local.ExternalDhikrLogEntity>> = externalLogsFlow.asStateFlow()
+    override val goals: Flow<List<com.example.data.local.WirdGoalEntity>> = goalsFlow.asStateFlow()
+
+    override suspend fun getAllGoalsOnce(): List<com.example.data.local.WirdGoalEntity> = goalsFlow.value
+
+    override suspend fun createGoal(goal: com.example.data.local.WirdGoalEntity): Long {
+        val created = goal.copy(id = nextId++)
+        goalsFlow.value = goalsFlow.value + created
+        return created.id
+    }
+
+    override suspend fun updateGoalProgress(
+        goalId: Long,
+        currentCount: BigInteger,
+        healingSpotsRaw: String,
+        currentGoalIstighfarCount: BigInteger,
+        currentGoalSinsDecreased: BigInteger,
+        status: com.example.data.local.WirdGoalStatus,
+        updatedAtMillis: Long
+    ) {
+        goalsFlow.value = goalsFlow.value.map { g ->
+            if (g.id == goalId) {
+                g.copy(
+                    currentCountText = currentCount.toString(),
+                    healingSpotsRaw = healingSpotsRaw,
+                    currentGoalIstighfarText = currentGoalIstighfarCount.toString(),
+                    currentGoalSinsDecreasedText = currentGoalSinsDecreased.toString(),
+                    status = status.id,
+                    updatedAtMillis = updatedAtMillis
+                )
+            } else g
+        }
+    }
+
+    override suspend fun updateGoalTarget(
+        goalId: Long,
+        targetCount: BigInteger,
+        status: com.example.data.local.WirdGoalStatus,
+        updatedAtMillis: Long
+    ) {
+        goalsFlow.value = goalsFlow.value.map { g ->
+            if (g.id == goalId) g.copy(targetCountText = targetCount.toString(), status = status.id, updatedAtMillis = updatedAtMillis) else g
+        }
+    }
+
+    override suspend fun updateGoalDhikrAndTarget(
+        goalId: Long,
+        dhikrText: String,
+        targetCount: BigInteger,
+        status: com.example.data.local.WirdGoalStatus,
+        updatedAtMillis: Long
+    ) {
+        goalsFlow.value = goalsFlow.value.map { g ->
+            if (g.id == goalId) g.copy(dhikrText = dhikrText, targetCountText = targetCount.toString(), status = status.id, updatedAtMillis = updatedAtMillis) else g
+        }
+    }
+
+    override suspend fun updateGoalStatus(goalId: Long, status: com.example.data.local.WirdGoalStatus, updatedAtMillis: Long) {
+        goalsFlow.value = goalsFlow.value.map { g ->
+            if (g.id == goalId) g.copy(status = status.id, updatedAtMillis = updatedAtMillis) else g
+        }
+    }
+
+    override suspend fun deleteGoal(goalId: Long) {
+        goalsFlow.value = goalsFlow.value.filterNot { it.id == goalId }
+    }
 
     override suspend fun ensureSeedAdhkar() {
         if (configsFlow.value.isEmpty()) {
@@ -435,17 +502,26 @@ class UnlimitedTargetTest {
         assertEquals(BigInteger.valueOf(25L), vm.uiState.value.currentCount)
         assertEquals(BigInteger("1000000000000"), vm.uiState.value.targetCount)
 
-        // Add a custom dhikr with a 1,000,000,000 target and confirm it saves & restores cleanly.
+        // Add a custom dhikr with a 1,000,000,000 target and confirm it starts isolated at 0 while outgoing keeps 25.
         assertTrue(vm.addCustomDhikr("سبحان الله وبحمده", "1000000000"))
         runCurrent()
         assertEquals(BigInteger("1000000000"), vm.uiState.value.targetCount)
+        assertEquals(BigInteger.ZERO, vm.uiState.value.currentCount)
         val savedCustom = vm.uiState.value.dhikrItems.first { it.isCustom }
         assertEquals(BigInteger("1000000000"), savedCustom.effectiveTargetBig)
 
-        // Edit per-dhikr target up to 10^12 while preserving count.
+        repeat(7) { vm.incrementManual() }
+        runCurrent()
+        assertEquals(BigInteger.valueOf(7L), vm.uiState.value.currentCount)
+
+        // Edit per-dhikr target up to 10^12 while preserving its own count (7) and original goal count (25).
         assertTrue(vm.updateDhikrConfig(savedCustom, savedCustom.text, "1000000000000"))
         runCurrent()
         assertEquals(BigInteger("1000000000000"), vm.uiState.value.targetCount)
-        assertEquals(BigInteger.valueOf(25L), vm.uiState.value.currentCount)
+        assertEquals(BigInteger.valueOf(7L), vm.uiState.value.currentCount)
+        assertEquals(
+            BigInteger.valueOf(25L),
+            vm.uiState.value.goals.first { it.dhikrText != savedCustom.text }.effectiveCurrentCountBig
+        )
     }
 }

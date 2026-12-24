@@ -68,6 +68,8 @@ class TasbihViewModel(
     private val submittedExternalOperationIds = LinkedHashSet<String>()
     private val processedDeedsOperationIds = LinkedHashSet<String>()
     private var nextSettingsScrollToSinsTrigger = 1L
+    private var goalSwitchGeneration = 0L
+    private var pendingNewGoalDhikr: String? = null
 
     private fun registerDeedsOperation(operationId: String): Boolean {
         val cleanId = operationId.trim()
@@ -212,45 +214,288 @@ class TasbihViewModel(
                 }
             }
 
-            // Safe legacy single-goal migration into awrad_goals (never loses or alters existing counts).
+            // Safe one-time local restoration + legacy migration into awrad_goals (100% local, zero cloud).
+            // Never fabricates counts, never doubles good deeds/sins, and never overwrites intentional resets after repair.
             val nowMillis = System.currentTimeMillis()
+            val allDhikrConfigs = runCatching { repository.getAllDhikrConfigsOnce() }.getOrDefault(emptyList())
             val existingGoals = runCatching { repository.getAllGoalsOnce() }.getOrDefault(emptyList())
+            val needsOneTimeRepair = saved.awradDataRepairVersion < AWRAD_DATA_REPAIR_VERSION
+
+            val configTotalsByText = allDhikrConfigs.groupBy { it.text }.mapValues { (_, items) ->
+                items.fold(BigInteger.ZERO) { acc, item ->
+                    acc.add(BigInteger.valueOf(item.totalCount.coerceAtLeast(0L)))
+                }
+            }
+            val configTargetsByText = allDhikrConfigs.associate { item ->
+                item.text to item.effectiveTargetBig
+            }
+            val dailyTotalsByText = initialDailyLogs.groupBy { it.dhikrText }.mapValues { (_, items) ->
+                items.fold(BigInteger.ZERO) { acc, log ->
+                    acc.add(BigInteger.valueOf(log.count.coerceAtLeast(0L)))
+                }
+            }
+            val externalTotalsByText = initialExternalLogs.groupBy { it.dhikrText }.mapValues { (_, items) ->
+                items.fold(BigInteger.ZERO) { acc, log ->
+                    acc.add(log.effectiveAddedCountBig)
+                }
+            }
+            val hasArchivedIstighfarHistory = parsedGoalHistory.any {
+                TasbihStatisticsCalculator.isIstighfar(it.dhikrText)
+            }
+            val unarchivedIstighfar = reconciledTotalIstighfar.subtract(historyIstighfarSum).max(BigInteger.ZERO)
+
+            fun provenRecordedCount(dhikrText: String): BigInteger {
+                val cfgTotal = configTotalsByText[dhikrText] ?: BigInteger.ZERO
+                val dailyTotal = dailyTotalsByText[dhikrText] ?: BigInteger.ZERO
+                val externalTotal = externalTotalsByText[dhikrText] ?: BigInteger.ZERO
+                val baseRecorded = maxOf(cfgTotal, dailyTotal, externalTotal)
+                return if (TasbihStatisticsCalculator.isIstighfar(dhikrText)) {
+                    if (hasArchivedIstighfarHistory) {
+                        unarchivedIstighfar
+                    } else if (baseRecorded > BigInteger.ZERO) {
+                        maxOf(baseRecorded, unarchivedIstighfar)
+                    } else {
+                        BigInteger.ZERO
+                    }
+                } else {
+                    baseRecorded
+                }
+            }
+
+            fun spotsForGoal(existingSpotsRaw: String, count: BigInteger, target: BigInteger): String {
+                if (count <= BigInteger.ZERO) return ""
+                val parsed = HeartImpactSpot.parseList(existingSpotsRaw)
+                val adjusted = if (parsed.isNotEmpty()) {
+                    HeartSpotDistributor.recalibrateSpotsForTargetBig(parsed, target)
+                } else {
+                    HeartSpotDistributor.rebuildForCountBig(count, target)
+                }
+                return HeartImpactSpot.serializeList(adjusted)
+            }
+
             val resolvedGoals: List<WirdGoalEntity>
             val resolvedActiveGoalId: Long?
             val activeGoalEntity: WirdGoalEntity?
+            var backedUpBeforeRepair = false
+
+            suspend fun ensureLocalSafetyBackup() {
+                if (!backedUpBeforeRepair) {
+                    backedUpBeforeRepair = true
+                    runCatching {
+                        repository.createLocalSafetyBackupIfNeeded("pre_awrad_restore_v1")
+                    }
+                }
+            }
+
             if (existingGoals.isEmpty()) {
-                val initialStatus = if (saved.currentCount >= saved.targetCount) {
+                val selectedProven = if (needsOneTimeRepair) provenRecordedCount(saved.selectedDhikr) else BigInteger.ZERO
+                val hasArchivedSelected = parsedGoalHistory.any { it.dhikrText == saved.selectedDhikr }
+                val primaryCount = if (
+                    needsOneTimeRepair &&
+                    !hasArchivedSelected &&
+                    selectedProven > BigInteger.ZERO &&
+                    saved.currentCount != selectedProven
+                ) {
+                    ensureLocalSafetyBackup()
+                    selectedProven
+                } else {
+                    saved.currentCount.max(BigInteger.ZERO)
+                }
+                val primaryTarget = if (
+                    needsOneTimeRepair &&
+                    configTargetsByText[saved.selectedDhikr] != null &&
+                    saved.targetCount <= BigInteger.ZERO
+                ) {
+                    configTargetsByText.getValue(saved.selectedDhikr)
+                } else {
+                    saved.targetCount.max(BigInteger.ONE)
+                }
+                val initialStatus = if (primaryCount >= primaryTarget) {
                     WirdGoalStatus.COMPLETED
                 } else {
                     WirdGoalStatus.ACTIVE
                 }
+                val primaryGoalIstighfar = if (TasbihStatisticsCalculator.isIstighfar(saved.selectedDhikr)) {
+                    maxOf(reconciledCurrentGoalIstighfar, primaryCount)
+                } else {
+                    reconciledCurrentGoalIstighfar
+                }
+                val primarySpotsRaw = if (primaryCount == saved.currentCount) {
+                    HeartImpactSpot.serializeList(restoredSpots)
+                } else {
+                    spotsForGoal(saved.healingSpotsRaw, primaryCount, primaryTarget)
+                }
                 val migratedGoal = WirdGoalEntity(
                     dhikrText = saved.selectedDhikr,
-                    targetCountText = saved.targetCount.max(BigInteger.ONE).toString(),
-                    currentCountText = saved.currentCount.max(BigInteger.ZERO).toString(),
+                    targetCountText = primaryTarget.toString(),
+                    currentCountText = primaryCount.toString(),
                     description = "",
                     status = initialStatus.id,
-                    healingSpotsRaw = HeartImpactSpot.serializeList(restoredSpots),
-                    currentGoalIstighfarText = reconciledCurrentGoalIstighfar.toString(),
+                    healingSpotsRaw = primarySpotsRaw,
+                    currentGoalIstighfarText = primaryGoalIstighfar.toString(),
                     currentGoalSinsDecreasedText = saved.currentGoalSinsDecreased.max(BigInteger.ZERO).toString(),
                     createdAtMillis = nowMillis,
                     updatedAtMillis = nowMillis
                 )
+                val createdGoals = mutableListOf<WirdGoalEntity>()
                 val createdId = runCatching { repository.createGoal(migratedGoal) }.getOrDefault(0L)
                 if (createdId > 0L) {
-                    val savedGoal = migratedGoal.copy(id = createdId)
-                    resolvedGoals = listOf(savedGoal)
-                    resolvedActiveGoalId = createdId
-                    activeGoalEntity = savedGoal
-                    runCatching { repository.saveActiveGoalId(createdId) }
+                    createdGoals.add(migratedGoal.copy(id = createdId))
+                }
+
+                // Also migrate any other dhikr with proven recorded counts into its own independent goal row.
+                if (needsOneTimeRepair) {
+                    val candidateDhikrs = (configTotalsByText.keys + dailyTotalsByText.keys + externalTotalsByText.keys)
+                        .filter { it != saved.selectedDhikr }
+                    for (dhikrText in candidateDhikrs) {
+                        val proven = provenRecordedCount(dhikrText)
+                        if (proven <= BigInteger.ZERO) continue
+                        val target = (configTargetsByText[dhikrText] ?: BigInteger.valueOf(100L)).max(BigInteger.ONE)
+                        ensureLocalSafetyBackup()
+                        val status = if (proven >= target) WirdGoalStatus.COMPLETED else WirdGoalStatus.ACTIVE
+                        val goalIstighfar = if (TasbihStatisticsCalculator.isIstighfar(dhikrText)) proven else BigInteger.ZERO
+                        val otherGoal = WirdGoalEntity(
+                            dhikrText = dhikrText,
+                            targetCountText = target.toString(),
+                            currentCountText = proven.toString(),
+                            description = "",
+                            status = status.id,
+                            healingSpotsRaw = spotsForGoal("", proven, target),
+                            currentGoalIstighfarText = goalIstighfar.toString(),
+                            currentGoalSinsDecreasedText = "0",
+                            createdAtMillis = nowMillis,
+                            updatedAtMillis = nowMillis
+                        )
+                        val otherId = runCatching { repository.createGoal(otherGoal) }.getOrDefault(0L)
+                        if (otherId > 0L) {
+                            createdGoals.add(otherGoal.copy(id = otherId))
+                        }
+                    }
+                    runCatching { repository.saveAwradDataRepairVersion(AWRAD_DATA_REPAIR_VERSION) }
+                }
+
+                if (createdGoals.isNotEmpty()) {
+                    val activeGoal = createdGoals.first()
+                    resolvedGoals = createdGoals
+                    resolvedActiveGoalId = activeGoal.id
+                    activeGoalEntity = activeGoal
+                    runCatching { repository.saveActiveGoalId(activeGoal.id) }
+                    if (activeGoal.effectiveCurrentCountBig != saved.currentCount) {
+                        runCatching {
+                            repository.saveCount(activeGoal.effectiveCurrentCountBig, saved.totalLifetimeCount)
+                            repository.saveHealingSpotsRaw(activeGoal.healingSpotsRaw)
+                        }
+                    }
                 } else {
                     resolvedGoals = emptyList()
                     resolvedActiveGoalId = null
                     activeGoalEntity = null
                 }
+            } else if (needsOneTimeRepair) {
+                val mutableGoals = existingGoals.toMutableList()
+                val countsByDhikr = existingGoals.groupingBy { it.dhikrText }.eachCount()
+                var anyRepaired = false
+
+                // Repair corrupted single-per-dhikr rows whose count diverges from proven local records.
+                for (index in mutableGoals.indices) {
+                    val goal = mutableGoals[index]
+                    if ((countsByDhikr[goal.dhikrText] ?: 0) != 1) continue
+                    val proven = provenRecordedCount(goal.dhikrText)
+                    if (proven <= BigInteger.ZERO) continue
+                    val currentGoalCount = goal.effectiveCurrentCountBig
+                    val hasArchivedForThis = parsedGoalHistory.any { it.dhikrText == goal.dhikrText }
+                    if (hasArchivedForThis) continue
+                    val desiredTarget = goal.effectiveTargetBig.takeIf { it > BigInteger.ZERO }
+                        ?: configTargetsByText[goal.dhikrText]
+                        ?: BigInteger.ONE
+                    if (currentGoalCount != proven || goal.effectiveTargetBig != desiredTarget) {
+                        ensureLocalSafetyBackup()
+                        anyRepaired = true
+                        val status = if (proven >= desiredTarget) WirdGoalStatus.COMPLETED else WirdGoalStatus.ACTIVE
+                        val repairedSpots = spotsForGoal(goal.healingSpotsRaw, proven, desiredTarget)
+                        val repairedIstighfar = if (TasbihStatisticsCalculator.isIstighfar(goal.dhikrText)) {
+                            proven
+                        } else {
+                            BigInteger.ZERO
+                        }
+                        val repaired = goal.copy(
+                            targetCountText = desiredTarget.toString(),
+                            currentCountText = proven.toString(),
+                            healingSpotsRaw = repairedSpots,
+                            currentGoalIstighfarText = repairedIstighfar.toString(),
+                            status = status.id,
+                            updatedAtMillis = nowMillis
+                        )
+                        mutableGoals[index] = repaired
+                        runCatching {
+                            repository.updateGoalTarget(goal.id, desiredTarget, status, nowMillis)
+                            repository.updateGoalProgress(
+                                goalId = goal.id,
+                                currentCount = proven,
+                                healingSpotsRaw = repairedSpots,
+                                currentGoalIstighfarCount = repairedIstighfar,
+                                currentGoalSinsDecreased = goal.effectiveCurrentGoalSinsDecreasedBig,
+                                status = status,
+                                updatedAtMillis = nowMillis
+                            )
+                        }
+                    }
+                }
+
+                // Ensure every dhikr with proven local records has its own independent goal row.
+                val existingTexts = mutableGoals.map { it.dhikrText }.toSet()
+                val candidateDhikrs = (configTotalsByText.keys + dailyTotalsByText.keys + externalTotalsByText.keys)
+                    .filter { it !in existingTexts }
+                for (dhikrText in candidateDhikrs) {
+                    val proven = provenRecordedCount(dhikrText)
+                    if (proven <= BigInteger.ZERO) continue
+                    val target = (configTargetsByText[dhikrText] ?: BigInteger.valueOf(100L)).max(BigInteger.ONE)
+                    ensureLocalSafetyBackup()
+                    anyRepaired = true
+                    val status = if (proven >= target) WirdGoalStatus.COMPLETED else WirdGoalStatus.ACTIVE
+                    val goalIstighfar = if (TasbihStatisticsCalculator.isIstighfar(dhikrText)) proven else BigInteger.ZERO
+                    val newGoal = WirdGoalEntity(
+                        dhikrText = dhikrText,
+                        targetCountText = target.toString(),
+                        currentCountText = proven.toString(),
+                        description = "",
+                        status = status.id,
+                        healingSpotsRaw = spotsForGoal("", proven, target),
+                        currentGoalIstighfarText = goalIstighfar.toString(),
+                        currentGoalSinsDecreasedText = "0",
+                        createdAtMillis = nowMillis,
+                        updatedAtMillis = nowMillis
+                    )
+                    val createdId = runCatching { repository.createGoal(newGoal) }.getOrDefault(0L)
+                    if (createdId > 0L) {
+                        mutableGoals.add(newGoal.copy(id = createdId))
+                    }
+                }
+
+                resolvedGoals = mutableGoals
+                val matched = mutableGoals.firstOrNull { it.dhikrText == saved.selectedDhikr }
+                    ?: mutableGoals.firstOrNull { it.id == saved.activeGoalId }
+                    ?: mutableGoals.first()
+                resolvedActiveGoalId = matched.id
+                activeGoalEntity = matched
+                if (saved.activeGoalId != matched.id) {
+                    runCatching { repository.saveActiveGoalId(matched.id) }
+                }
+                if (anyRepaired) {
+                    val matchedDhikrId = allDhikrConfigs.firstOrNull { it.text == matched.dhikrText }?.id
+                        ?: saved.selectedDhikrId
+                    runCatching {
+                        repository.saveSelectedDhikr(matched.dhikrText, matchedDhikrId)
+                        repository.saveTarget(matched.effectiveTargetBig, matched.dhikrText)
+                        repository.saveCount(matched.effectiveCurrentCountBig, saved.totalLifetimeCount)
+                        repository.saveHealingSpotsRaw(matched.healingSpotsRaw)
+                    }
+                }
+                runCatching { repository.saveAwradDataRepairVersion(AWRAD_DATA_REPAIR_VERSION) }
             } else {
                 resolvedGoals = existingGoals
                 val matched = existingGoals.firstOrNull { it.id == saved.activeGoalId }
+                    ?: existingGoals.firstOrNull { it.dhikrText == saved.selectedDhikr }
                     ?: existingGoals.first()
                 resolvedActiveGoalId = matched.id
                 activeGoalEntity = matched
@@ -260,6 +505,8 @@ class TasbihViewModel(
             }
 
             val restoredDhikr = activeGoalEntity?.dhikrText ?: saved.selectedDhikr
+            val restoredDhikrId = allDhikrConfigs.firstOrNull { it.text == restoredDhikr }?.id
+                ?: saved.selectedDhikrId
             val restoredTarget = activeGoalEntity?.effectiveTargetBig ?: saved.targetCount
             val restoredCurrentCount = activeGoalEntity?.effectiveCurrentCountBig ?: saved.currentCount
             val restoredCurrentGoalIstighfar = activeGoalEntity?.effectiveCurrentGoalIstighfarBig
@@ -291,7 +538,7 @@ class TasbihViewModel(
                     currentCount = restoredCurrentCount,
                     targetCount = restoredTarget,
                     selectedDhikr = restoredDhikr,
-                    selectedDhikrId = saved.selectedDhikrId,
+                    selectedDhikrId = restoredDhikrId,
                     playbackSpeed = saved.playbackSpeed,
                     playbackSpeedMultiplier = saved.playbackSpeedMultiplier,
                     continueAfterTarget = saved.continueAfterTarget,
@@ -388,7 +635,13 @@ class TasbihViewModel(
         }
         viewModelScope.launch {
             repository.goals.collect { goalsList ->
-                _uiState.update { state -> state.copy(goals = goalsList) }
+                _uiState.update { state ->
+                    if (goalsList.isEmpty() && state.goals.isNotEmpty()) {
+                        state
+                    } else {
+                        state.copy(goals = goalsList)
+                    }
+                }
             }
         }
     }
@@ -1262,50 +1515,160 @@ class TasbihViewModel(
     }
 
     fun selectDhikrConfig(item: DhikrConfigEntity) {
+        stopAutoPlay()
+        val current = _uiState.value
         val target = item.effectiveTargetBig
-        val activeGoalId = _uiState.value.activeGoalId
-        val nowMillis = System.currentTimeMillis()
-        val updatedStatus = if (_uiState.value.currentCount >= target) {
-            WirdGoalStatus.COMPLETED
-        } else {
-            WirdGoalStatus.ACTIVE
+        val existingGoal = current.goals.firstOrNull { it.dhikrText == item.text }
+
+        if (existingGoal != null) {
+            if (current.activeGoalId == existingGoal.id) {
+                if (existingGoal.effectiveTargetBig != target) {
+                    selectTargetBig(target)
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        selectedDhikr = item.text,
+                        selectedDhikrId = item.id,
+                        activeSheet = null
+                    )
+                }
+                viewModelScope.launch {
+                    repository.saveSelectedDhikr(item.text, item.id)
+                }
+                return
+            }
+            // Switch cleanly to this dhikr's own independent goal (never overwriting outgoing goal).
+            activateGoal(existingGoal.id, preferredDhikrId = item.id)
+            return
         }
+
+        // First time selecting this dhikr: save outgoing goal and open a fresh independent goal row.
+        switchToNewIndependentGoal(
+            dhikrText = item.text,
+            dhikrId = item.id,
+            target = target,
+            closeSheet = true
+        )
+    }
+
+    private fun switchToNewIndependentGoal(
+        dhikrText: String,
+        dhikrId: Long?,
+        target: BigInteger,
+        description: String = "",
+        closeSheet: Boolean = true,
+        nextSheet: ActiveSheet? = null
+    ) {
+        stopAutoPlay()
+        val current = _uiState.value
+        val outgoingGoalId = current.activeGoalId
+        val outgoingCount = current.currentCount
+        val outgoingSpotsRaw = HeartImpactSpot.serializeList(current.healingSpots)
+        val outgoingIstighfar = current.currentGoalIstighfarCount
+        val outgoingSinsDec = current.currentGoalSinsDecreased
+        val outgoingStatus = current.activeGoal?.effectiveStatus?.let { st ->
+            if (st == WirdGoalStatus.PAUSED) WirdGoalStatus.PAUSED
+            else if (outgoingCount >= current.safeTarget) WirdGoalStatus.COMPLETED
+            else WirdGoalStatus.ACTIVE
+        } ?: WirdGoalStatus.ACTIVE
+        val nowMillis = System.currentTimeMillis()
+        val switchGen = ++goalSwitchGeneration
+        pendingNewGoalDhikr = dhikrText
+        nextSpotId = 1L
+        hasRecordedCurrentGoalCompletion = false
+
         _uiState.update { state ->
-            hasRecordedCurrentGoalCompletion = state.currentCount >= target
-            state.copy(
-                selectedDhikr = item.text,
-                selectedDhikrId = item.id,
-                targetCount = target,
-                goals = if (activeGoalId != null && activeGoalId > 0L) {
-                    state.goals.map { g ->
-                        if (g.id == activeGoalId) {
-                            g.copy(
-                                dhikrText = item.text,
-                                targetCountText = target.toString(),
-                                status = updatedStatus.id,
-                                updatedAtMillis = nowMillis
-                            )
-                        } else {
-                            g
-                        }
+            val updatedGoals = if (outgoingGoalId != null && outgoingGoalId > 0L) {
+                state.goals.map { g ->
+                    if (g.id == outgoingGoalId) {
+                        g.copy(
+                            currentCountText = outgoingCount.toString(),
+                            healingSpotsRaw = outgoingSpotsRaw,
+                            currentGoalIstighfarText = outgoingIstighfar.toString(),
+                            currentGoalSinsDecreasedText = outgoingSinsDec.toString(),
+                            status = outgoingStatus.id,
+                            updatedAtMillis = nowMillis
+                        )
+                    } else {
+                        g
                     }
-                } else {
-                    state.goals
-                },
-                activeSheet = null
+                }
+            } else {
+                state.goals
+            }
+            state.copy(
+                activeGoalId = null,
+                selectedDhikr = dhikrText,
+                selectedDhikrId = dhikrId,
+                targetCount = target,
+                currentCount = BigInteger.ZERO,
+                healingSpots = emptyList(),
+                currentGoalIstighfarCount = BigInteger.ZERO,
+                currentGoalSinsDecreased = BigInteger.ZERO,
+                completionPhase = CompletionPhase.NORMAL,
+                showCompletionDialog = false,
+                goals = updatedGoals,
+                activeSheet = if (closeSheet) null else nextSheet
             )
         }
+
         viewModelScope.launch {
-            repository.saveSelectedDhikr(item.text, item.id)
-            repository.saveTarget(target, item.text)
-            if (activeGoalId != null && activeGoalId > 0L) {
-                repository.updateGoalDhikrAndTarget(
-                    goalId = activeGoalId,
-                    dhikrText = item.text,
-                    targetCount = target,
-                    status = updatedStatus,
+            if (outgoingGoalId != null && outgoingGoalId > 0L) {
+                repository.updateGoalProgress(
+                    goalId = outgoingGoalId,
+                    currentCount = outgoingCount,
+                    healingSpotsRaw = outgoingSpotsRaw,
+                    currentGoalIstighfarCount = outgoingIstighfar,
+                    currentGoalSinsDecreased = outgoingSinsDec,
+                    status = outgoingStatus,
                     updatedAtMillis = nowMillis
                 )
+            }
+            val isLatestSwitch = goalSwitchGeneration == switchGen
+            val capturedCount = if (isLatestSwitch) _uiState.value.currentCount else BigInteger.ZERO
+            val capturedSpots = if (isLatestSwitch) HeartImpactSpot.serializeList(_uiState.value.healingSpots) else ""
+            val capturedIstighfar = if (isLatestSwitch) _uiState.value.currentGoalIstighfarCount else BigInteger.ZERO
+            val capturedSinsDec = if (isLatestSwitch) _uiState.value.currentGoalSinsDecreased else BigInteger.ZERO
+            val capturedStatus = if (capturedCount >= target) WirdGoalStatus.COMPLETED else WirdGoalStatus.ACTIVE
+
+            val newGoal = WirdGoalEntity(
+                dhikrText = dhikrText,
+                targetCountText = target.toString(),
+                currentCountText = capturedCount.toString(),
+                description = description.trim(),
+                status = capturedStatus.id,
+                healingSpotsRaw = capturedSpots,
+                currentGoalIstighfarText = capturedIstighfar.toString(),
+                currentGoalSinsDecreasedText = capturedSinsDec.toString(),
+                createdAtMillis = nowMillis,
+                updatedAtMillis = nowMillis
+            )
+            val insertedId = runCatching { repository.createGoal(newGoal) }.getOrDefault(0L)
+            if (insertedId > 0L) {
+                val savedGoal = newGoal.copy(id = insertedId)
+                _uiState.update { state ->
+                    val listWithNew = if (state.goals.any { it.id == insertedId }) {
+                        state.goals
+                    } else {
+                        state.goals + savedGoal
+                    }
+                    if (goalSwitchGeneration == switchGen) {
+                        pendingNewGoalDhikr = null
+                        state.copy(
+                            activeGoalId = insertedId,
+                            goals = listWithNew
+                        )
+                    } else {
+                        state.copy(goals = listWithNew)
+                    }
+                }
+                if (goalSwitchGeneration == switchGen) {
+                    repository.saveActiveGoalId(insertedId)
+                    repository.saveSelectedDhikr(dhikrText, dhikrId)
+                    repository.saveTarget(target, dhikrText)
+                    repository.saveCount(capturedCount, _uiState.value.totalLifetimeCount)
+                    repository.saveHealingSpotsRaw(capturedSpots)
+                }
             }
         }
     }
@@ -1321,17 +1684,17 @@ class TasbihViewModel(
 
         viewModelScope.launch {
             val newId = repository.addCustomDhikr(trimmed, target)
-            _uiState.update { state ->
-                hasRecordedCurrentGoalCompletion = state.currentCount >= target
-                state.copy(
-                    selectedDhikr = trimmed,
-                    selectedDhikrId = newId,
-                    targetCount = target,
-                    activeSheet = null
+            val existingGoal = _uiState.value.goals.firstOrNull { it.dhikrText == trimmed }
+            if (existingGoal != null) {
+                activateGoal(existingGoal.id, preferredDhikrId = newId)
+            } else {
+                switchToNewIndependentGoal(
+                    dhikrText = trimmed,
+                    dhikrId = newId,
+                    target = target,
+                    closeSheet = true
                 )
             }
-            repository.saveSelectedDhikr(trimmed, newId)
-            repository.saveTarget(target, trimmed)
         }
         return true
     }
@@ -1349,6 +1712,13 @@ class TasbihViewModel(
         )
         val isActiveItem = _uiState.value.selectedDhikrId == item.id ||
             _uiState.value.selectedDhikr == item.text
+        val activeGoalId = _uiState.value.activeGoalId
+        val nowMillis = System.currentTimeMillis()
+        val updatedStatus = if (_uiState.value.currentCount >= parsedTarget) {
+            WirdGoalStatus.COMPLETED
+        } else {
+            WirdGoalStatus.ACTIVE
+        }
 
         _uiState.update { state ->
             if (isActiveItem) {
@@ -1358,10 +1728,27 @@ class TasbihViewModel(
                 } else {
                     state.healingSpots
                 }
+                val updatedGoals = if (activeGoalId != null && activeGoalId > 0L) {
+                    state.goals.map { g ->
+                        if (g.id == activeGoalId) {
+                            g.copy(
+                                dhikrText = newName,
+                                targetCountText = parsedTarget.toString(),
+                                status = updatedStatus.id,
+                                updatedAtMillis = nowMillis
+                            )
+                        } else {
+                            g
+                        }
+                    }
+                } else {
+                    state.goals
+                }
                 state.copy(
                     selectedDhikr = newName,
                     targetCount = parsedTarget,
                     healingSpots = adjustedSpots,
+                    goals = updatedGoals,
                     activeSheet = ActiveSheet.DhikrPicker
                 )
             } else {
@@ -1374,6 +1761,15 @@ class TasbihViewModel(
             if (isActiveItem) {
                 repository.saveSelectedDhikr(newName, item.id)
                 repository.saveTarget(parsedTarget, newName)
+                if (activeGoalId != null && activeGoalId > 0L) {
+                    repository.updateGoalDhikrAndTarget(
+                        goalId = activeGoalId,
+                        dhikrText = newName,
+                        targetCount = parsedTarget,
+                        status = updatedStatus,
+                        updatedAtMillis = nowMillis
+                    )
+                }
             }
         }
         return true
@@ -1393,16 +1789,23 @@ class TasbihViewModel(
         viewModelScope.launch {
             repository.deleteCustomDhikrConfig(item.id)
             val fallback = _uiState.value.dhikrItems.firstOrNull { !it.isCustom && it.id != item.id }
-            if (_uiState.value.selectedDhikrId == item.id && fallback != null) {
-                val fallbackTarget = fallback.effectiveTargetBig
-                repository.saveSelectedDhikr(fallback.text, fallback.id)
-                repository.saveTarget(fallbackTarget, fallback.text)
-                _uiState.update {
-                    it.copy(
-                        selectedDhikr = fallback.text,
-                        selectedDhikrId = fallback.id,
-                        targetCount = fallbackTarget,
-                        activeSheet = ActiveSheet.DhikrPicker
+            val wasActive = _uiState.value.selectedDhikrId == item.id ||
+                _uiState.value.selectedDhikr == item.text
+            if (wasActive && fallback != null) {
+                val existingFallbackGoal = _uiState.value.goals.firstOrNull { it.dhikrText == fallback.text }
+                if (existingFallbackGoal != null) {
+                    activateGoal(
+                        goalId = existingFallbackGoal.id,
+                        preferredDhikrId = fallback.id,
+                        nextSheet = ActiveSheet.DhikrPicker
+                    )
+                } else {
+                    switchToNewIndependentGoal(
+                        dhikrText = fallback.text,
+                        dhikrId = fallback.id,
+                        target = fallback.effectiveTargetBig,
+                        closeSheet = false,
+                        nextSheet = ActiveSheet.DhikrPicker
                     )
                 }
             } else {
@@ -1692,7 +2095,11 @@ class TasbihViewModel(
      * - Restores the selected goal's independent counter, target, spots, and per-goal stats.
      * - Preserves playback speed multiplier, cumulative Istighfar, good deeds, and sins totals untouched.
      */
-    fun activateGoal(goalId: Long) {
+    fun activateGoal(
+        goalId: Long,
+        preferredDhikrId: Long? = null,
+        nextSheet: ActiveSheet? = null
+    ) {
         stopAutoPlay()
         val current = _uiState.value
         val targetGoal = current.goals.firstOrNull { it.id == goalId } ?: return
@@ -1707,11 +2114,15 @@ class TasbihViewModel(
             else WirdGoalStatus.ACTIVE
         } ?: WirdGoalStatus.ACTIVE
         val nowMillis = System.currentTimeMillis()
+        goalSwitchGeneration++
+        pendingNewGoalDhikr = null
 
         val incomingCount = targetGoal.effectiveCurrentCountBig
         val incomingTarget = targetGoal.effectiveTargetBig
         val incomingIstighfar = targetGoal.effectiveCurrentGoalIstighfarBig
         val incomingSinsDec = targetGoal.effectiveCurrentGoalSinsDecreasedBig
+        val incomingDhikrId = preferredDhikrId
+            ?: current.dhikrItems.firstOrNull { it.text == targetGoal.dhikrText }?.id
         val incomingSpots = HeartImpactSpot.parseList(targetGoal.healingSpotsRaw).let { parsed ->
             if (parsed.isNotEmpty()) {
                 HeartSpotDistributor.recalibrateSpotsForTargetBig(parsed, incomingTarget)
@@ -1751,6 +2162,7 @@ class TasbihViewModel(
             state.copy(
                 activeGoalId = goalId,
                 selectedDhikr = targetGoal.dhikrText,
+                selectedDhikrId = incomingDhikrId,
                 targetCount = incomingTarget,
                 currentCount = incomingCount,
                 healingSpots = incomingSpots,
@@ -1759,7 +2171,7 @@ class TasbihViewModel(
                 completionPhase = CompletionPhase.NORMAL,
                 showCompletionDialog = false,
                 goals = updatedGoals,
-                activeSheet = null
+                activeSheet = nextSheet
             )
         }
 
@@ -1777,7 +2189,7 @@ class TasbihViewModel(
             }
             repository.updateGoalStatus(goalId, incomingStatus, nowMillis)
             repository.saveActiveGoalId(goalId)
-            repository.saveSelectedDhikr(targetGoal.dhikrText, _uiState.value.selectedDhikrId)
+            repository.saveSelectedDhikr(targetGoal.dhikrText, incomingDhikrId)
             repository.saveTarget(incomingTarget, targetGoal.dhikrText)
             repository.saveCount(incomingCount, _uiState.value.totalLifetimeCount)
             repository.saveHealingSpotsRaw(HeartImpactSpot.serializeList(incomingSpots))
@@ -1961,6 +2373,10 @@ class TasbihViewModel(
         stopAutoPlay()
         feedbackPlayer.release()
         super.onCleared()
+    }
+
+    companion object {
+        const val AWRAD_DATA_REPAIR_VERSION = 1
     }
 }
 
